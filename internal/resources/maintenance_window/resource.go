@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -259,12 +260,35 @@ func extractIntList(ctx context.Context, list types.List) []int {
 	return result
 }
 
+// The API answers in UTC with a Z. A config that writes the same moment with an
+// offset, or with no zone at all, would otherwise show a diff on every plan.
+func parseInstant(s string) (time.Time, bool) {
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999", "2006-01-02T15:04"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// Keeps the configured string when it means the same instant as the API value.
+func keepIfSameInstant(prior types.String, api string) types.String {
+	if !prior.IsNull() && !prior.IsUnknown() {
+		p, okP := parseInstant(prior.ValueString())
+		a, okA := parseInstant(api)
+		if okP && okA && p.Equal(a) {
+			return prior
+		}
+	}
+	return types.StringValue(api)
+}
+
 func mapMaintenanceWindowToState(mw *models.MaintenanceWindowResponse, state *MaintenanceWindowModel) {
 	state.ID = types.Int64Value(int64(mw.Id))
 	state.Name = types.StringValue(mw.Name)
 	state.Description = types.StringValue(derefStr(mw.Description))
-	state.StartTime = types.StringValue(mw.StartTime)
-	state.EndTime = types.StringValue(mw.EndTime)
+	state.StartTime = keepIfSameInstant(state.StartTime, mw.StartTime)
+	state.EndTime = keepIfSameInstant(state.EndTime, mw.EndTime)
 	state.Timezone = types.StringValue(derefStr(mw.Timezone))
 	state.IsRecurring = types.BoolValue(derefBool(mw.IsRecurring))
 	state.IsActive = types.BoolValue(mw.IsActive)
