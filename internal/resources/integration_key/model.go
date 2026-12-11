@@ -9,6 +9,7 @@ type IntegrationKeyModel struct {
 	EscalationPolicyID    types.Int64  `tfsdk:"escalation_policy_id"`
 	GroupingType          types.String `tfsdk:"grouping_type"`
 	GroupingWindowSeconds types.Int64  `tfsdk:"grouping_window_seconds"`
+	AlertTimeoutSeconds   types.Int64  `tfsdk:"alert_timeout_seconds"`
 	TokenPrefix           types.String `tfsdk:"token_prefix"`
 	Token                 types.String `tfsdk:"token"`
 	IsActive              types.Bool   `tfsdk:"is_active"`

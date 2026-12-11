@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	syschecks "github.com/systeampl/syschecks-go"
 	"github.com/systeampl/syschecks-go/models"
@@ -73,6 +74,26 @@ func (r *statusPageResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Optional:    true,
 				Description: "URL of the logo to display on the status page.",
 			},
+			"accent_color": schema.StringAttribute{
+				Optional:    true,
+				Description: "Hex accent color for the status page (e.g. #10b981).",
+			},
+			"theme": schema.StringAttribute{
+				Optional:    true,
+				Description: "Visual theme for the status page (e.g. light, dark, system).",
+			},
+			"show_inbound_incidents": schema.BoolAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(false),
+				Description: "Whether to show inbound on-call incidents on the status page.",
+			},
+			"inbound_min_severity": schema.StringAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString("critical"),
+				Description: "Minimum inbound incident severity displayed on the status page.",
+			},
 			"check_ids": schema.ListAttribute{
 				Required:    true,
 				ElementType: types.Int64Type,
@@ -124,13 +145,18 @@ func (r *statusPageResource) Create(ctx context.Context, req resource.CreateRequ
 	}
 
 	createBody := models.CreateStatusPageJSONRequestBody{
-		Name:         plan.Name.ValueString(),
-		Slug:         plan.Slug.ValueString(),
-		IsPublic:     plan.IsPublic.ValueBoolPointer(),
-		CheckIds:     checkIDs,
-		Description:  sdkutil.StrPtr(plan.Description),
-		CustomDomain: sdkutil.StrPtr(plan.CustomDomain),
-		LogoUrl:      sdkutil.StrPtr(plan.LogoURL),
+		Name:                 plan.Name.ValueString(),
+		Slug:                 plan.Slug.ValueString(),
+		OrganizationId:       sdkutil.IntPtr(plan.OrganizationID),
+		IsPublic:             plan.IsPublic.ValueBoolPointer(),
+		CheckIds:             &checkIDs,
+		Description:          sdkutil.StrPtr(plan.Description),
+		CustomDomain:         sdkutil.StrPtr(plan.CustomDomain),
+		LogoUrl:              sdkutil.StrPtr(plan.LogoURL),
+		AccentColor:          sdkutil.StrPtr(plan.AccentColor),
+		Theme:                sdkutil.StrPtr(plan.Theme),
+		ShowInboundIncidents: sdkutil.BoolPtr(plan.ShowInboundIncidents),
+		InboundMinSeverity:   sdkutil.StrPtr(plan.InboundMinSeverity),
 	}
 
 	page, err := r.sdk.StatusPages.CreateStatusPage(ctx, createBody)
@@ -183,14 +209,18 @@ func (r *statusPageResource) Update(ctx context.Context, req resource.UpdateRequ
 	isActive := plan.IsActive.ValueBool()
 
 	updateBody := models.UpdateStatusPageJSONRequestBody{
-		Name:         &name,
-		Slug:         &slug,
-		IsPublic:     &isPublic,
-		IsActive:     &isActive,
-		CheckIds:     &checkIDs,
-		Description:  sdkutil.StrPtr(plan.Description),
-		CustomDomain: sdkutil.StrPtr(plan.CustomDomain),
-		LogoUrl:      sdkutil.StrPtr(plan.LogoURL),
+		Name:                 &name,
+		Slug:                 &slug,
+		IsPublic:             &isPublic,
+		IsActive:             &isActive,
+		CheckIds:             &checkIDs,
+		Description:          sdkutil.StrPtr(plan.Description),
+		CustomDomain:         sdkutil.StrPtr(plan.CustomDomain),
+		LogoUrl:              sdkutil.StrPtr(plan.LogoURL),
+		AccentColor:          sdkutil.StrPtr(plan.AccentColor),
+		Theme:                sdkutil.StrPtr(plan.Theme),
+		ShowInboundIncidents: sdkutil.BoolPtr(plan.ShowInboundIncidents),
+		InboundMinSeverity:   sdkutil.StrPtr(plan.InboundMinSeverity),
 	}
 
 	page, err := r.sdk.StatusPages.UpdateStatusPage(ctx, int(plan.ID.ValueInt64()), updateBody)
@@ -260,6 +290,30 @@ func mapStatusPageToState(ctx context.Context, page *models.StatusPageResponse, 
 		state.LogoURL = types.StringValue(logo)
 	} else if state.LogoURL.IsNull() {
 		state.LogoURL = types.StringNull()
+	}
+
+	if accent := derefStr(page.AccentColor); accent != "" {
+		state.AccentColor = types.StringValue(accent)
+	} else if state.AccentColor.IsNull() {
+		state.AccentColor = types.StringNull()
+	}
+
+	if theme := derefStr(page.Theme); theme != "" {
+		state.Theme = types.StringValue(theme)
+	} else if state.Theme.IsNull() {
+		state.Theme = types.StringNull()
+	}
+
+	if page.ShowInboundIncidents != nil {
+		state.ShowInboundIncidents = types.BoolValue(*page.ShowInboundIncidents)
+	} else {
+		state.ShowInboundIncidents = types.BoolValue(false)
+	}
+
+	if sev := derefStr(page.InboundMinSeverity); sev != "" {
+		state.InboundMinSeverity = types.StringValue(sev)
+	} else {
+		state.InboundMinSeverity = types.StringValue("critical")
 	}
 
 	checkIDValues := make([]types.Int64, len(page.CheckIds))

@@ -2,19 +2,20 @@ package check
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
+	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
-	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -142,10 +143,27 @@ func (r *checkResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 				Description: "Number of consecutive failures before alerting.",
 			},
 			"geo_monitoring_enabled": schema.BoolAttribute{
-				Optional:    true,
-				Computed:    true,
-				Default:     booldefault.StaticBool(false),
-				Description: "Enable geo-distributed monitoring.",
+				Optional: true,
+				Computed: true,
+				// No client-side default: when unset, the server picks the same per-type
+				// default as the web form (on for network checks; off for heartbeat,
+				// mail, ping, database and private-agent checks).
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
+				Description: "Run the check from geo agents. Defaults per check type when unset, like the web UI.",
+			},
+			"geo_excluded_locations": schema.ListAttribute{
+				Optional:      true,
+				Computed:      true,
+				ElementType:   types.Int64Type,
+				PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()},
+				Description:   "Geo location IDs to exclude from running this check.",
+			},
+			"owner_user_id": schema.Int64Attribute{
+				Optional:      true,
+				Description:   "Optional user ID that owns this check (set at creation time).",
+				PlanModifiers: []planmodifier.Int64{int64planmodifier.RequiresReplace()},
 			},
 			"assigned_agent_id": schema.Int64Attribute{
 				Optional:    true,
@@ -327,6 +345,34 @@ func (r *checkResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 				Description: "Regex patterns to ignore when detecting content changes (e.g. timestamps).",
 			},
 			"geo_content_consistency_enabled": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), Description: "Alert when geo-distributed agents see inconsistent content."},
+			"bot_ua_comparison_enabled":       schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), Description: "Compare HTTP response seen by browser vs bot user-agents."},
+			"bot_ua_interval": schema.Int64Attribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     int64default.StaticInt64(3600),
+				Description: "Interval in seconds between bot user-agent comparison probes (900-86400).",
+				Validators:  []validator.Int64{int64validator.Between(900, 86400)},
+			},
+			"flap_detection_enabled": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), Description: "Enable flap detection to dampen rapid UP/DOWN oscillation alerts."},
+			"flap_threshold":         schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(5), Description: "State transitions within flap_window_minutes before marking the check as flapping."},
+			"flap_window_minutes":    schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(10), Description: "Sliding window in minutes used for flap detection."},
+			"pagespeed_enabled":      schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), Description: "Enable PageSpeed/Lighthouse performance audits for this check."},
+			"pagespeed_interval": schema.Int64Attribute{
+				Optional:      true,
+				Computed:      true,
+				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
+				Description:   "Interval in seconds between PageSpeed runs. Defaults server-side (86400s) and is bounded by your plan minimum.",
+			},
+			"pagespeed_budget_score":   schema.Int64Attribute{Optional: true, Description: "Minimum Lighthouse performance score (0-100) before alerting."},
+			"pagespeed_budget_load_ms": schema.Int64Attribute{Optional: true, Description: "Maximum page load time in milliseconds before alerting."},
+			"pagespeed_budget_size_kb": schema.Int64Attribute{Optional: true, Description: "Maximum page transfer size in kilobytes before alerting."},
+			"pagespeed_excluded_locations": schema.ListAttribute{
+				Optional:      true,
+				Computed:      true,
+				ElementType:   types.Int64Type,
+				PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()},
+				Description:   "Geo location IDs excluded from PageSpeed runs.",
+			},
 			"http_form_login_enabled":         schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), Description: "Authenticate via an HTML form before checking."},
 			"http_form_login_url":             schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""), Description: "URL to POST the login form to."},
 			"http_form_login_success_text":    schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""), Description: "Text confirming successful login."},
@@ -341,6 +387,9 @@ func (r *checkResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 			"dns_soa_alert_on_change":      schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), Description: "Alert when the SOA serial changes."},
 			"dns_hijack_alert_enabled":     schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), Description: "Enable DNS-hijacking alerts."},
 			"dns_hijack_alert_channel_ids": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""), Description: "Channel IDs for hijack alerts."},
+			"dns_change_detection_enabled": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), Description: "Alert when observed DNS records change from the approved snapshot."},
+			"dns_change_alert_channel_ids": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""), Description: "Comma-separated channel IDs for DNS change alerts."},
+			"dns_dnssec_enabled":           schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), Description: "Validate DNSSEC signatures for this DNS check."},
 			"dns_txt_monitoring_enabled":   schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), Description: "Enable TXT (SPF/DKIM/DMARC) monitoring."},
 			"dns_dkim_selector":            schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""), Description: "DKIM selector to check."},
 			"dns_multi_record_enabled":     schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), Description: "Enable multi-record DNS monitoring."},
@@ -476,7 +525,7 @@ func (r *checkResource) Create(ctx context.Context, req resource.CreateRequest, 
 		PingCount:                    intPtr(int(plan.PingCount.ValueInt64())),
 		SslVerify:                    boolPtr(plan.SSLVerify.ValueBool()),
 		AlertAfterFailures:           intPtr(int(plan.AlertAfterFailures.ValueInt64())),
-		GeoMonitoringEnabled:         boolPtr(plan.GeoMonitoringEnabled.ValueBool()),
+		GeoMonitoringEnabled:         sdkutil.BoolPtr(plan.GeoMonitoringEnabled),
 		TracerouteOnTimeout:          boolPtr(plan.TracerouteOnTimeout.ValueBool()),
 		DnsServer:                    strPtr(plan.DNSServer.ValueString()),
 		DnsRecordType:                strPtr(plan.DNSRecordType.ValueString()),
@@ -512,6 +561,16 @@ func (r *checkResource) Create(ctx context.Context, req resource.CreateRequest, 
 		ContentChangeEnabled:         boolPtr(plan.ContentChangeEnabled.ValueBool()),
 		ContentChangeSeverity:        strPtr(plan.ContentChangeSeverity.ValueString()),
 		GeoContentConsistencyEnabled: boolPtr(plan.GeoContentConsistencyEnabled.ValueBool()),
+		BotUaComparisonEnabled:       boolPtr(plan.BotUAComparisonEnabled.ValueBool()),
+		BotUaInterval:                intPtr(int(plan.BotUAInterval.ValueInt64())),
+		FlapDetectionEnabled:         boolPtr(plan.FlapDetectionEnabled.ValueBool()),
+		FlapThreshold:                intPtr(int(plan.FlapThreshold.ValueInt64())),
+		FlapWindowMinutes:            intPtr(int(plan.FlapWindowMinutes.ValueInt64())),
+		PagespeedEnabled:             boolPtr(plan.PagespeedEnabled.ValueBool()),
+		PagespeedInterval:            sdkutil.IntPtr(plan.PagespeedInterval),
+		PagespeedBudgetScore:         sdkutil.IntPtr(plan.PagespeedBudgetScore),
+		PagespeedBudgetLoadMs:        sdkutil.IntPtr(plan.PagespeedBudgetLoadMs),
+		PagespeedBudgetSizeKb:        sdkutil.IntPtr(plan.PagespeedBudgetSizeKb),
 		HttpFormLoginEnabled:         boolPtr(plan.HTTPFormLoginEnabled.ValueBool()),
 		HttpFormLoginUrl:             strPtr(plan.HTTPFormLoginURL.ValueString()),
 		HttpFormLoginSuccessText:     strPtr(plan.HTTPFormLoginSuccessText.ValueString()),
@@ -547,6 +606,7 @@ func (r *checkResource) Create(ctx context.Context, req resource.CreateRequest, 
 	}
 
 	createReq.AssignedAgentId = sdkutil.IntPtr(plan.AssignedAgentID)
+	createReq.OwnerUserId = sdkutil.IntPtr(plan.OwnerUserID)
 
 	statusCodes, d := listToInts(ctx, plan.ExpectedStatusCodes)
 	resp.Diagnostics.Append(d...)
@@ -567,6 +627,16 @@ func (r *checkResource) Create(ctx context.Context, req resource.CreateRequest, 
 	resp.Diagnostics.Append(d...)
 	if ignorePatterns != nil {
 		createReq.ContentIgnorePatterns = &ignorePatterns
+	}
+	geoExcluded, d := listToInts(ctx, plan.GeoExcludedLocations)
+	resp.Diagnostics.Append(d...)
+	if geoExcluded != nil {
+		createReq.GeoExcludedLocations = &geoExcluded
+	}
+	psExcluded, d := listToInts(ctx, plan.PagespeedExcludedLocations)
+	resp.Diagnostics.Append(d...)
+	if psExcluded != nil {
+		createReq.PagespeedExcludedLocations = &psExcluded
 	}
 	setContentMatchExtract(&createReq.ContentMatchExtract, plan.ContentMatchExtract, false)
 
@@ -594,6 +664,47 @@ func (r *checkResource) Create(ctx context.Context, req resource.CreateRequest, 
 	if err != nil {
 		resp.Diagnostics.AddError("Error creating check", err.Error())
 		return
+	}
+
+	// dns_change_detection_enabled, dns_change_alert_channel_ids, and
+	// dns_dnssec_enabled are accepted only on CheckUpdate, not CheckCreate.
+	// Reconcile immediately when configured on initial create so apply is
+	// consistent without requiring a second apply.
+	if plan.DNSChangeDetection.ValueBool() || plan.DNSChangeAlertChannelIDs.ValueString() != "" || plan.DNSDNSSECEnabled.ValueBool() {
+		updated, uerr := r.sdk.Checks.UpdateCheck(ctx, check.Id, models.CheckUpdate{
+			DnsChangeDetectionEnabled: boolPtr(plan.DNSChangeDetection.ValueBool()),
+			DnsChangeAlertChannelIds:  strPtr(plan.DNSChangeAlertChannelIDs.ValueString()),
+			DnsDnssecEnabled:          boolPtr(plan.DNSDNSSECEnabled.ValueBool()),
+		})
+		if uerr != nil {
+			if _, derr := r.sdk.Checks.RemoveCheck(ctx, check.Id); derr != nil && !sdkutil.IsNotFound(derr) {
+				// Automatic rollback failed: persist the newly created check into
+				// Terraform state so Terraform tracks check.Id instead of leaking
+				// an untracked check. Returning an error from Create causes
+				// Terraform to mark this resource tainted, so direct apply would
+				// replace it; instruct the operator to untaint first for in-place
+				// reconciliation without losing check history.
+				resp.Diagnostics.Append(mapCheckToState(ctx, check, &plan)...)
+				resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+				resp.Diagnostics.AddError(
+					"Error applying post-create DNS settings on check (rollback failed)",
+					fmt.Sprintf(
+						"Check %d was created, but applying DNS settings failed (%v) and automatic rollback delete also failed (%v). "+
+							"Partial state has been saved for check ID %d and Terraform has marked the resource tainted; running terraform apply directly will destroy and recreate it. "+
+							"To reconcile DNS settings in place without deleting check %d or losing its history, run 'terraform untaint <resource_address>' (or 'tofu untaint <resource_address>') and then 'terraform apply'. "+
+							"To remove only check %d instead, run 'terraform destroy -target=<resource_address>' (or 'tofu destroy -target=<resource_address>') and review the plan before confirming.",
+						check.Id, uerr, derr, check.Id, check.Id, check.Id,
+					),
+				)
+				return
+			}
+			resp.Diagnostics.AddError(
+				"Error applying post-create DNS settings on check",
+				fmt.Sprintf("Applying DNS settings failed (%v). Newly created check %d was rolled back.", uerr, check.Id),
+			)
+			return
+		}
+		check = updated
 	}
 
 	resp.Diagnostics.Append(mapCheckToState(ctx, check, &plan)...)
@@ -645,7 +756,7 @@ func (r *checkResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		PingCount:                    intPtr(int(plan.PingCount.ValueInt64())),
 		SslVerify:                    boolPtr(plan.SSLVerify.ValueBool()),
 		AlertAfterFailures:           intPtr(int(plan.AlertAfterFailures.ValueInt64())),
-		GeoMonitoringEnabled:         boolPtr(plan.GeoMonitoringEnabled.ValueBool()),
+		GeoMonitoringEnabled:         sdkutil.BoolPtr(plan.GeoMonitoringEnabled),
 		TracerouteOnTimeout:          boolPtr(plan.TracerouteOnTimeout.ValueBool()),
 		DnsServer:                    strPtr(plan.DNSServer.ValueString()),
 		DnsRecordType:                strPtr(plan.DNSRecordType.ValueString()),
@@ -678,6 +789,16 @@ func (r *checkResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		ContentChangeEnabled:         boolPtr(plan.ContentChangeEnabled.ValueBool()),
 		ContentChangeSeverity:        strPtr(plan.ContentChangeSeverity.ValueString()),
 		GeoContentConsistencyEnabled: boolPtr(plan.GeoContentConsistencyEnabled.ValueBool()),
+		BotUaComparisonEnabled:       boolPtr(plan.BotUAComparisonEnabled.ValueBool()),
+		BotUaInterval:                intPtr(int(plan.BotUAInterval.ValueInt64())),
+		FlapDetectionEnabled:         boolPtr(plan.FlapDetectionEnabled.ValueBool()),
+		FlapThreshold:                intPtr(int(plan.FlapThreshold.ValueInt64())),
+		FlapWindowMinutes:            intPtr(int(plan.FlapWindowMinutes.ValueInt64())),
+		PagespeedEnabled:             boolPtr(plan.PagespeedEnabled.ValueBool()),
+		PagespeedInterval:            sdkutil.IntPtr(plan.PagespeedInterval),
+		PagespeedBudgetScore:         sdkutil.IntPtr(plan.PagespeedBudgetScore),
+		PagespeedBudgetLoadMs:        sdkutil.IntPtr(plan.PagespeedBudgetLoadMs),
+		PagespeedBudgetSizeKb:        sdkutil.IntPtr(plan.PagespeedBudgetSizeKb),
 		HttpFormLoginEnabled:         boolPtr(plan.HTTPFormLoginEnabled.ValueBool()),
 		HttpFormLoginUrl:             strPtr(plan.HTTPFormLoginURL.ValueString()),
 		HttpFormLoginSuccessText:     strPtr(plan.HTTPFormLoginSuccessText.ValueString()),
@@ -689,6 +810,9 @@ func (r *checkResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		DnsSoaAlertOnChange:          boolPtr(plan.DNSSOAAlertOnChange.ValueBool()),
 		DnsHijackAlertEnabled:        boolPtr(plan.DNSHijackAlertEnabled.ValueBool()),
 		DnsHijackAlertChannelIds:     strPtr(plan.DNSHijackAlertChannelIDs.ValueString()),
+		DnsChangeDetectionEnabled:    boolPtr(plan.DNSChangeDetection.ValueBool()),
+		DnsChangeAlertChannelIds:     strPtr(plan.DNSChangeAlertChannelIDs.ValueString()),
+		DnsDnssecEnabled:             boolPtr(plan.DNSDNSSECEnabled.ValueBool()),
 		DnsTxtMonitoringEnabled:      boolPtr(plan.DNSTXTMonitoringEnabled.ValueBool()),
 		DnsDkimSelector:              strPtr(plan.DNSDKIMSelector.ValueString()),
 		DnsMultiRecordEnabled:        boolPtr(plan.DNSMultiRecordEnabled.ValueBool()),
@@ -742,6 +866,16 @@ func (r *checkResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	resp.Diagnostics.Append(d...)
 	if uagents != nil {
 		updateReq.AssignedAgentIds = &uagents
+	}
+	ugeoExcl, d := listToInts(ctx, plan.GeoExcludedLocations)
+	resp.Diagnostics.Append(d...)
+	if ugeoExcl != nil {
+		updateReq.GeoExcludedLocations = &ugeoExcl
+	}
+	upsExcl, d := listToInts(ctx, plan.PagespeedExcludedLocations)
+	resp.Diagnostics.Append(d...)
+	if upsExcl != nil {
+		updateReq.PagespeedExcludedLocations = &upsExcl
 	}
 	setContentMatchExtract(&updateReq.ContentMatchExtract, plan.ContentMatchExtract, true)
 
@@ -797,319 +931,4 @@ func (r *checkResource) ImportState(ctx context.Context, req resource.ImportStat
 		return
 	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
-}
-
-func mapCheckToState(ctx context.Context, check *models.CheckResponse, state *CheckModel) diag.Diagnostics {
-	var diags diag.Diagnostics
-	state.ID = types.Int64Value(int64(check.Id))
-	state.Name = types.StringValue(check.Name)
-	state.Type = strVal(check.Type)
-	state.Description = strVal(check.Description)
-	state.IsActive = boolVal(check.IsActive)
-	state.ProjectID = intVal(check.ProjectId)
-	state.Interval = intVal(check.Interval)
-	state.GracePeriod = intVal(check.GracePeriod)
-	state.Timeout = intVal(check.Timeout)
-	state.URL = strVal(check.Url)
-	state.Host = strVal(check.Host)
-	state.Port = intVal(check.Port)
-	state.PingCount = intVal(check.PingCount)
-	state.SSLVerify = boolVal(check.SslVerify)
-	state.AlertAfterFailures = intVal(check.AlertAfterFailures)
-	state.GeoMonitoringEnabled = boolVal(check.GeoMonitoringEnabled)
-	state.TracerouteOnTimeout = boolVal(check.TracerouteOnTimeout)
-	state.DNSServer = strVal(check.DnsServer)
-	state.DNSRecordType = strVal(check.DnsRecordType)
-	state.DNSExpectedValue = strVal(check.DnsExpectedValue)
-	state.HTTPMethod = strVal(check.HttpMethod)
-	state.AuthMethod = authMethodVal(check.AuthMethod)
-	state.ScheduleType = scheduleTypeVal(check.ScheduleType)
-	state.CronExpression = strVal(check.CronExpression)
-	state.CronTimezone = strVal(check.CronTimezone)
-	state.MailDomain = strVal(check.MailDomain)
-	state.RunbookURL = strVal(check.RunbookUrl)
-	state.DBType = strVal(check.DbType)
-	state.DBHost = strVal(check.DbHost)
-	state.DBPort = intVal(check.DbPort)
-	state.DBName = strVal(check.DbName)
-	state.DBUsername = strVal(check.DbUsername)
-	state.DBSSLEnabled = boolVal(check.DbSslEnabled)
-	state.DBQuery = strVal(check.DbQuery)
-	state.DBExpectedResult = strVal(check.DbExpectedResult)
-	// Secrets (db_password, auth_password, auth_bearer_token, ftp_password) are
-	// intentionally NOT refreshed — write-only, not returned by the API; keep
-	// whatever is already in state/plan.
-	state.AuthUsername = strVal(check.AuthUsername)
-	state.HTTPBody = strVal(check.HttpBody)
-	state.HTTPBodyType = strVal(check.HttpBodyType)
-	state.HTTPFollowRedirects = boolVal(check.HttpFollowRedirects)
-	state.ContentMatchEnabled = boolVal(check.ContentMatchEnabled)
-	state.ContentMatchText = strVal(check.ContentMatchText)
-	state.ContentMatchType = strVal(check.ContentMatchType)
-	state.ContentMatchCaseSensitive = boolVal(check.ContentMatchCaseSensitive)
-	state.ContentMatchSelector = strVal(check.ContentMatchSelector)
-	state.ContentMatchExtract = strVal(check.ContentMatchExtract)
-	state.ContentMatchAttribute = strVal(check.ContentMatchAttribute)
-	state.ContentChangeEnabled = boolVal(check.ContentChangeEnabled)
-	state.ContentChangeSeverity = strVal(check.ContentChangeSeverity)
-	state.GeoContentConsistencyEnabled = boolVal(check.GeoContentConsistencyEnabled)
-	state.HTTPFormLoginEnabled = boolVal(check.HttpFormLoginEnabled)
-	state.HTTPFormLoginURL = strVal(check.HttpFormLoginUrl)
-	state.HTTPFormLoginSuccessText = strVal(check.HttpFormLoginSuccessText)
-	state.HTTPFormCheckAfterLoginURL = strVal(check.HttpFormCheckAfterLoginUrl)
-	state.FTPUsername = strVal(check.FtpUsername)
-	state.FTPProtocol = strVal(check.FtpProtocol)
-	state.FTPPath = strVal(check.FtpPath)
-	state.FTPPassive = boolVal(check.FtpPassive)
-	state.DNSSOAAlertOnChange = boolVal(check.DnsSoaAlertOnChange)
-	state.DNSHijackAlertEnabled = boolVal(check.DnsHijackAlertEnabled)
-	state.DNSHijackAlertChannelIDs = strVal(check.DnsHijackAlertChannelIds)
-	state.DNSTXTMonitoringEnabled = boolVal(check.DnsTxtMonitoringEnabled)
-	state.DNSDKIMSelector = strVal(check.DnsDkimSelector)
-	state.DNSMultiRecordEnabled = boolVal(check.DnsMultiRecordEnabled)
-	state.MailSMTPEnabled = boolVal(check.MailSmtpEnabled)
-	state.MailSMTPPort = intVal(check.MailSmtpPort)
-	state.MailSMTPStartTLS = boolVal(check.MailSmtpStarttls)
-	state.MailSMTPOpenRelay = boolVal(check.MailSmtpOpenRelay)
-	state.MailIMAPEnabled = boolVal(check.MailImapEnabled)
-	state.MailIMAPPort = intVal(check.MailImapPort)
-	state.MailIMAPSSL = boolVal(check.MailImapSsl)
-	state.MailPOP3Enabled = boolVal(check.MailPop3Enabled)
-	state.MailPOP3Port = intVal(check.MailPop3Port)
-	state.MailPOP3SSL = boolVal(check.MailPop3Ssl)
-	state.MailCheckSPF = boolVal(check.MailCheckSpf)
-	state.MailCheckDKIM = boolVal(check.MailCheckDkim)
-	state.MailDKIMSelectors = strVal(check.MailDkimSelectors)
-	state.MailCheckDMARC = boolVal(check.MailCheckDmarc)
-	state.MailCheckPTR = boolVal(check.MailCheckPtr)
-	state.MailCheckBlacklist = boolVal(check.MailCheckBlacklist)
-	state.MailBlacklistServers = strVal(check.MailBlacklistServers)
-
-	state.AssignedAgentID = sdkutil.Int(check.AssignedAgentId)
-	state.EscalationPolicyID = sdkutil.Int(check.EscalationPolicyId)
-
-	escList, d := types.ListValueFrom(ctx, types.Int64Type, intsToInt64s(derefInts(check.ExpectedStatusCodes)))
-	diags.Append(d...)
-	state.ExpectedStatusCodes = escList
-	ipList, d := types.ListValueFrom(ctx, types.StringType, derefStrs(check.DnsExpectedIps))
-	diags.Append(d...)
-	state.DNSExpectedIPs = ipList
-	agentList, d := types.ListValueFrom(ctx, types.Int64Type, intsToInt64s(derefInts(check.AssignedAgentIds)))
-	diags.Append(d...)
-	state.AssignedAgentIDs = agentList
-	ignoreList, d := types.ListValueFrom(ctx, types.StringType, derefStrs(check.ContentIgnorePatterns))
-	diags.Append(d...)
-	state.ContentIgnorePatterns = ignoreList
-
-	state.HTTPHeaders = mapToNormalized(check.HttpHeaders)
-	state.APIScenarioSteps = mapToNormalized(check.ApiScenarioSteps)
-	state.OIDCConfig = mapToNormalized(check.OidcConfig)
-	state.DNSRecordsConfig = mapToNormalized(check.DnsRecordsConfig)
-	state.CheckSourceCritical = mapToNormalized(check.CheckSourceCritical)
-	state.ResponseAssertions = sliceToNormalized(check.ResponseAssertions)
-	// http_form_login_data and api_scenario_secrets are write-only secrets — the API no
-	// longer returns them on read (they hold credentials), so they are never refreshed
-	// from the API; the prior plan/state value is preserved to keep `plan` a no-op.
-
-	return diags
-}
-
-// strVal / intVal / boolVal deref an SDK response pointer into a concrete framework
-// value (zero value when nil), keeping Computed attributes known rather than null.
-func strVal(p *string) types.String {
-	if p == nil {
-		return types.StringValue("")
-	}
-	return types.StringValue(*p)
-}
-
-func intVal(p *int) types.Int64 {
-	if p == nil {
-		return types.Int64Value(0)
-	}
-	return types.Int64Value(int64(*p))
-}
-
-func boolVal(p *bool) types.Bool {
-	if p == nil {
-		return types.BoolValue(false)
-	}
-	return types.BoolValue(*p)
-}
-
-func authMethodVal(p *models.AuthMethod) types.String {
-	if p == nil {
-		return types.StringValue("")
-	}
-	return types.StringValue(string(*p))
-}
-
-func scheduleTypeVal(p *models.ScheduleType) types.String {
-	if p == nil {
-		return types.StringValue("")
-	}
-	return types.StringValue(string(*p))
-}
-
-func authMethodPtr(s string) *models.AuthMethod {
-	if s == "" {
-		return nil
-	}
-	m := models.AuthMethod(s)
-	return &m
-}
-
-func scheduleTypePtr(s string) *models.ScheduleType {
-	if s == "" {
-		return nil
-	}
-	t := models.ScheduleType(s)
-	return &t
-}
-
-// normToMap converts a plan/config JSON-object Normalized into the SDK's
-// *map[string]interface{} (nil when null/unknown so omitempty drops it).
-func normToMap(n jsontypes.Normalized) (*map[string]interface{}, diag.Diagnostics) {
-	var diags diag.Diagnostics
-	if n.IsNull() || n.IsUnknown() {
-		return nil, diags
-	}
-	var m map[string]interface{}
-	if err := json.Unmarshal([]byte(n.ValueString()), &m); err != nil {
-		diags.AddError("Invalid JSON object", err.Error())
-		return nil, diags
-	}
-	return &m, diags
-}
-
-// normToSlice converts a plan/config JSON-array Normalized into the SDK's
-// *[]interface{} (nil when null/unknown so omitempty drops it).
-func normToSlice(n jsontypes.Normalized) (*[]interface{}, diag.Diagnostics) {
-	var diags diag.Diagnostics
-	if n.IsNull() || n.IsUnknown() {
-		return nil, diags
-	}
-	var s []interface{}
-	if err := json.Unmarshal([]byte(n.ValueString()), &s); err != nil {
-		diags.AddError("Invalid JSON array", err.Error())
-		return nil, diags
-	}
-	return &s, diags
-}
-
-// mapToNormalized / sliceToNormalized marshal an SDK response blob back into a
-// semantic-equality Normalized value (null when the pointer is nil).
-func mapToNormalized(m *map[string]interface{}) jsontypes.Normalized {
-	if m == nil {
-		return jsontypes.NewNormalizedNull()
-	}
-	b, err := json.Marshal(*m)
-	if err != nil || string(b) == "null" {
-		return jsontypes.NewNormalizedNull()
-	}
-	return jsontypes.NewNormalizedValue(string(b))
-}
-
-func sliceToNormalized(s *[]interface{}) jsontypes.Normalized {
-	if s == nil {
-		return jsontypes.NewNormalizedNull()
-	}
-	b, err := json.Marshal(*s)
-	if err != nil || string(b) == "null" {
-		return jsontypes.NewNormalizedNull()
-	}
-	return jsontypes.NewNormalizedValue(string(b))
-}
-
-// secretMapUpdate is the write-only-secret analogue for a JSON-object secret:
-// send the new value if set, send an empty object {} to CLEAR it when it was set
-// before and removed now, or nil (omit — untouched) when it was never set.
-// NOTE: clear must be {} not null — the backend's update is `if value is not None`,
-// so a JSON null would be skipped and the encrypted secret would linger.
-func secretMapUpdate(plan, prior jsontypes.Normalized) (*map[string]interface{}, diag.Diagnostics) {
-	var diags diag.Diagnostics
-	if !plan.IsNull() && !plan.IsUnknown() {
-		return normToMap(plan)
-	}
-	if !prior.IsNull() && !prior.IsUnknown() {
-		empty := map[string]interface{}{}
-		return &empty, diags
-	}
-	return nil, diags
-}
-
-// secretUpdate decides what to send for a write-only secret on update:
-// new value if set, "" to clear it when it was previously set but now removed,
-// or nil (omit — leave untouched) when it was never set.
-func secretUpdate(planVal, priorVal string) *string {
-	if planVal != "" {
-		return &planVal
-	}
-	if priorVal != "" {
-		empty := ""
-		return &empty
-	}
-	return nil
-}
-
-// setContentMatchExtract writes content_match_extract into a request payload.
-// The API is asymmetric here: CheckCreate's validator accepts only "text" or
-// "attribute", so an unset extract must be omitted from a create, while
-// update treats "" as "clear back to NULL" and must send it.
-func setContentMatchExtract(dst **string, v types.String, isUpdate bool) {
-	s := v.ValueString()
-	if s == "" && !isUpdate {
-		*dst = nil
-		return
-	}
-	*dst = &s
-}
-
-func strPtr(s string) *string { return &s }
-func boolPtr(b bool) *bool    { return &b }
-func intPtr(i int) *int       { return &i }
-
-func intsToInt64s(in []int) []int64 {
-	out := make([]int64, len(in))
-	for i, v := range in {
-		out[i] = int64(v)
-	}
-	return out
-}
-
-func derefInts(p *[]int) []int {
-	if p == nil {
-		return nil
-	}
-	return *p
-}
-
-func derefStrs(p *[]string) []string {
-	if p == nil {
-		return nil
-	}
-	return *p
-}
-
-// listToInts / listToStrs convert a plan/config types.List into a Go slice.
-func listToInts(ctx context.Context, l types.List) ([]int, diag.Diagnostics) {
-	if l.IsNull() || l.IsUnknown() {
-		return nil, nil
-	}
-	var v64 []int64
-	diags := l.ElementsAs(ctx, &v64, false)
-	out := make([]int, len(v64))
-	for i, x := range v64 {
-		out[i] = int(x)
-	}
-	return out, diags
-}
-
-func listToStrs(ctx context.Context, l types.List) ([]string, diag.Diagnostics) {
-	if l.IsNull() || l.IsUnknown() {
-		return nil, nil
-	}
-	var v []string
-	diags := l.ElementsAs(ctx, &v, false)
-	return v, diags
 }

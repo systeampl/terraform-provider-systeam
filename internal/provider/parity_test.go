@@ -44,6 +44,9 @@ func loadManifest(t *testing.T) surfaceManifest {
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
+		if os.IsNotExist(err) {
+			t.Skipf("monorepo surface manifest not present at %s (standalone checkout)", path)
+		}
 		t.Fatalf("reading canonical surface manifest at %s: %v", path, err)
 	}
 	var m surfaceManifest

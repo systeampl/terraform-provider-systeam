@@ -23,6 +23,7 @@ Manages an inbound-events integration key. External systems (Alertmanager, Grafa
 
 ### Optional
 
+- `alert_timeout_seconds` (Number) Optional auto-resolve timeout in seconds for firing alerts without a resolve signal (updated in place via PATCH without rotating the key).
 - `grouping_type` (String) How incoming alerts are grouped into incidents: none, time_window, service, or intelligent.
 - `grouping_window_seconds` (Number) The grouping window in seconds (used when grouping_type is not 'none').
 

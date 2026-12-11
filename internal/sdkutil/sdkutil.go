@@ -48,3 +48,20 @@ func Int(p *int) types.Int64 {
 	}
 	return types.Int64Value(int64(*p))
 }
+
+// BoolPtr converts a framework Bool to *bool, nil when null or unknown.
+func BoolPtr(v types.Bool) *bool {
+	if v.IsNull() || v.IsUnknown() {
+		return nil
+	}
+	b := v.ValueBool()
+	return &b
+}
+
+// Bool converts a *bool to a framework Bool, null when nil.
+func Bool(p *bool) types.Bool {
+	if p == nil {
+		return types.BoolNull()
+	}
+	return types.BoolValue(*p)
+}

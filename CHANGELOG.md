@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to this provider are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/) and adheres to
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.5.0] - 2026-12-11
+
+Aligned with SysChecks backend `092977b31a4501727e6a0468b49be86a3de856b4`
+(`curated_sha256: 23378ac9c04f8eb9bdc664a21b3e1895aa75919660165f460d9b219628104c7a`)
+and `github.com/systeampl/syschecks-go v0.6.0`.
+
+### Breaking / Behavioral Changes
+- **`systeam_check.geo_monitoring_enabled` server-side defaulting:** Unset `geo_monitoring_enabled` is no longer defaulted to `false` client-side. Existing resources in Terraform state preserve their recorded value (`UseStateForUnknown`) with zero plan diff; newly created checks that omit `geo_monitoring_enabled` now receive the server per-type default (geo enabled for network checks; off for heartbeat/mail/ping/database/private-agent checks), matching the web UI. Set `geo_monitoring_enabled = false` explicitly to force central-only execution.
+- **`systeam_playbook.trigger_conditions` strict validation:** `trigger_conditions` JSON is now decoded strictly into `PlaybookConditions` (`{logic: "AND"|"OR", conditions: [{field, operator, value}]}`) with unknown keys rejected. Migrate legacy shapes like `jsonencode({ severity = "critical" })` to `jsonencode({ logic = "AND", conditions = [{ field = "severity", operator = "equals", value = "critical" }] })`.
+- **`systeam_oncall_schedule.participant.user_id` nullable:** `user_id` is now `Optional` alongside `pending_membership_id` so schedules containing invited pending org members decode safely without panicking or dropping participants.
+
+### Added
+- **`systeam_check`:** `bot_ua_comparison_enabled`, `bot_ua_interval`, `geo_excluded_locations`, `owner_user_id`, `flap_detection_enabled`, `flap_threshold`, `flap_window_minutes`, `pagespeed_enabled`, `pagespeed_interval`, `pagespeed_budget_score`, `pagespeed_budget_load_ms`, `pagespeed_budget_size_kb`, `pagespeed_excluded_locations`, `dns_change_detection_enabled`, `dns_change_alert_channel_ids`, `dns_dnssec_enabled`.
+- **`systeam_status_page`:** `organization_id` sent on create, plus `accent_color`, `theme`, `show_inbound_incidents`, `inbound_min_severity`.
+- **`systeam_maintenance_window`:** `show_on_status_page`, `notify_before_minutes`, and UTC instant-equality preservation for `start_time`/`end_time` (no spurious diffs when configured with timezone offsets or naive UTC strings).
+- **`systeam_escalation_policy`:** `reminder_interval_minutes`.
+- **`systeam_oncall_schedule`:** `rotation_start`, `rotation_end`, `rotation_length`, `rotation_unit`, and `participant.pending_membership_id`.
+- **`systeam_integration_key`:** `alert_timeout_seconds` with in-place `Update` via `PATCH` (no forced key rotation / secret token loss).
+- **`systeam_playbook`:** `is_active` now configurable on create/update (default `true`) and `"wait"` step `action_type`.
+- **`systeam_service`:** `slack_channel`, `metadata_json`.
+- **Offline schema-parity contract test:** `.syschecks-contract.json` + `.syschecks-spec.json` + `TestSchemaParityAgainstPinnedContract` verifying 100% write-field parity against the pinned curated OpenAPI spec, plus GitHub Actions CI (`.github/workflows/ci.yml`).
+- Adapted `systeam_contact_method` create to `syschecks-go v0.6.0` (`*models.ContactMethodCreatedResponse`).
+
+## [0.4.1] - 2026-09-05
+- Selector-scoped content match documentation polish and `content_match_text` clear fix.

@@ -24,22 +24,22 @@ Manages a multi-stage incident-response playbook (spike.sh-style automation): a 
 ### Optional
 
 - `description` (String) An optional description.
+- `is_active` (Boolean) Whether the playbook is active.
 - `service_id` (Number) Optionally scope the playbook to a service.
 - `step` (Block List) Ordered steps executed when the playbook runs. (see [below for nested schema](#nestedblock--step))
 - `suppress_default_notifications` (Boolean) Suppress the product's default notifications while this playbook runs.
-- `trigger_conditions` (String) JSON object of extra conditions the trigger must match.
+- `trigger_conditions` (String) Strict JSON object matching PlaybookConditions: {logic: "AND"|"OR", conditions: [{field, operator, value}]} (unknown keys are rejected).
 
 ### Read-Only
 
 - `id` (Number) The unique identifier of the playbook.
-- `is_active` (Boolean) Whether the playbook is active.
 
 <a id="nestedblock--step"></a>
 ### Nested Schema for `step`
 
 Required:
 
-- `action_type` (String) The action to run. One of: add_responders, set_priority, set_severity, setup_war_room, create_jira_ticket, auto_ack, auto_resolve, update_status_page, notify_subscribers, run_escalation, outbound_webhook, create_slack_channel, add_links, title_enrichment, send_custom_notification, manual_step.
+- `action_type` (String) The action to run. One of: add_responders, set_priority, set_severity, setup_war_room, create_jira_ticket, auto_ack, auto_resolve, update_status_page, notify_subscribers, run_escalation, outbound_webhook, create_slack_channel, add_links, title_enrichment, send_custom_notification, manual_step, wait.
 - `name` (String) Human-readable step name.
 - `step_order` (Number) Position of this step in the run (1-based).
 

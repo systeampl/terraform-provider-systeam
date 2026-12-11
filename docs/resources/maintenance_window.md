@@ -27,9 +27,11 @@ Manages a maintenance window.
 - `description` (String) A description of the maintenance window.
 - `is_active` (Boolean) Whether the maintenance window is active.
 - `is_recurring` (Boolean) Whether the maintenance window is recurring.
+- `notify_before_minutes` (Number) Minutes before start_time to send an advance maintenance notification.
 - `organization_id` (Number) Organization that owns the window. REQUIRED for non-superadmin callers; omit only for a superadmin platform-global window.
 - `project_ids` (List of Number) List of project IDs included in the maintenance window.
 - `recurrence_pattern` (String) Recurrence as JSON when is_recurring=true, e.g. jsonencode({type="weekly",days=[0,3],time="02:00",duration_minutes=120}). days: Mon=0..Sun=6.
+- `show_on_status_page` (Boolean) Whether to display this maintenance window on public status pages.
 - `timezone` (String) Timezone for the maintenance window.
 
 ### Read-Only

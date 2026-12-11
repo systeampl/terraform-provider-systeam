@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -79,6 +81,16 @@ func (r *serviceResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Computed:    true,
 				Description: "Link to the service's documentation.",
 			},
+			"slack_channel": schema.StringAttribute{
+				Optional:    true,
+				Computed:    true,
+				Description: "Slack channel associated with the service (e.g. #payments-alerts).",
+			},
+			"metadata_json": schema.StringAttribute{
+				CustomType:  jsontypes.NormalizedType{},
+				Optional:    true,
+				Description: "Optional arbitrary JSON object of custom service metadata.",
+			},
 			"owner_team_id": schema.Int64Attribute{
 				Optional:    true,
 				Description: "The team that owns this service.",
@@ -136,11 +148,19 @@ func (r *serviceResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 
+	metaMap, mDiags := normToMap(plan.MetadataJSON)
+	resp.Diagnostics.Append(mDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	svc, err := r.sdk.Services.CreateService(ctx, int(plan.OrganizationID.ValueInt64()), models.CreateServiceJSONRequestBody{
 		Name:                   plan.Name.ValueString(),
 		Description:            sdkutil.StrPtr(plan.Description),
 		RepoUrl:                sdkutil.StrPtr(plan.RepoURL),
 		DocsUrl:                sdkutil.StrPtr(plan.DocsURL),
+		SlackChannel:           sdkutil.StrPtr(plan.SlackChannel),
+		MetadataJson:           metaMap,
 		OwnerTeamId:            optionalInt(plan.OwnerTeamID),
 		EscalationPolicyId:     optionalInt(plan.EscalationPolicyID),
 		Tier:                   sdkutil.StrPtr(plan.Tier),
@@ -152,7 +172,8 @@ func (r *serviceResource) Create(ctx context.Context, req resource.CreateRequest
 	}
 
 	resp.Diagnostics.Append(applyService(ctx, &plan, svc.Id, svc.OrganizationId, svc.Name, svc.Slug,
-		svc.Description, svc.RepoUrl, svc.DocsUrl, svc.OwnerTeamId, svc.EscalationPolicyId, svc.Tier,
+		svc.Description, svc.RepoUrl, svc.DocsUrl, svc.SlackChannel, svc.MetadataJson,
+		svc.OwnerTeamId, svc.EscalationPolicyId, svc.Tier,
 		svc.IsActive, svc.NotificationChannels)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
@@ -175,7 +196,8 @@ func (r *serviceResource) Read(ctx context.Context, req resource.ReadRequest, re
 	}
 
 	resp.Diagnostics.Append(applyService(ctx, &state, svc.Id, svc.OrganizationId, svc.Name, svc.Slug,
-		svc.Description, svc.RepoUrl, svc.DocsUrl, svc.OwnerTeamId, svc.EscalationPolicyId, svc.Tier,
+		svc.Description, svc.RepoUrl, svc.DocsUrl, svc.SlackChannel, svc.MetadataJson,
+		svc.OwnerTeamId, svc.EscalationPolicyId, svc.Tier,
 		svc.IsActive, svc.NotificationChannels)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
@@ -193,11 +215,19 @@ func (r *serviceResource) Update(ctx context.Context, req resource.UpdateRequest
 		return
 	}
 
+	metaMap, mDiags := normToMap(plan.MetadataJSON)
+	resp.Diagnostics.Append(mDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	svc, err := r.sdk.Services.UpdateService(ctx, int(plan.OrganizationID.ValueInt64()), int(plan.ID.ValueInt64()), models.UpdateServiceJSONRequestBody{
 		Name:                   sdkutil.StrPtr(plan.Name),
 		Description:            sdkutil.StrPtr(plan.Description),
 		RepoUrl:                sdkutil.StrPtr(plan.RepoURL),
 		DocsUrl:                sdkutil.StrPtr(plan.DocsURL),
+		SlackChannel:           sdkutil.StrPtr(plan.SlackChannel),
+		MetadataJson:           metaMap,
 		OwnerTeamId:            optionalInt(plan.OwnerTeamID),
 		EscalationPolicyId:     optionalInt(plan.EscalationPolicyID),
 		Tier:                   sdkutil.StrPtr(plan.Tier),
@@ -209,7 +239,8 @@ func (r *serviceResource) Update(ctx context.Context, req resource.UpdateRequest
 	}
 
 	resp.Diagnostics.Append(applyService(ctx, &plan, svc.Id, svc.OrganizationId, svc.Name, svc.Slug,
-		svc.Description, svc.RepoUrl, svc.DocsUrl, svc.OwnerTeamId, svc.EscalationPolicyId, svc.Tier,
+		svc.Description, svc.RepoUrl, svc.DocsUrl, svc.SlackChannel, svc.MetadataJson,
+		svc.OwnerTeamId, svc.EscalationPolicyId, svc.Tier,
 		svc.IsActive, svc.NotificationChannels)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
@@ -281,7 +312,8 @@ func intSlicePtr(ids []int) *[]int {
 
 func applyService(ctx context.Context, m *ServiceModel,
 	id, orgID int, name, slug string,
-	description, repoURL, docsURL *string,
+	description, repoURL, docsURL, slackChannel *string,
+	metadataJSON *map[string]interface{},
 	ownerTeamID, escalationPolicyID *int, tier string, isActive bool,
 	channels *[]models.ServiceNotificationChannelBrief,
 ) diag.Diagnostics {
@@ -292,6 +324,8 @@ func applyService(ctx context.Context, m *ServiceModel,
 	m.Description = strOrEmpty(description)
 	m.RepoURL = strOrEmpty(repoURL)
 	m.DocsURL = strOrEmpty(docsURL)
+	m.SlackChannel = strOrEmpty(slackChannel)
+	m.MetadataJSON = mapToNormalized(metadataJSON)
 	m.OwnerTeamID = nullableInt(ownerTeamID)
 	m.EscalationPolicyID = nullableInt(escalationPolicyID)
 	m.Tier = types.StringValue(tier)
@@ -306,6 +340,30 @@ func applyService(ctx context.Context, m *ServiceModel,
 	set, diags := types.SetValueFrom(ctx, types.Int64Type, elems)
 	m.NotificationChannelIDs = set
 	return diags
+}
+
+func normToMap(n jsontypes.Normalized) (*map[string]interface{}, diag.Diagnostics) {
+	var diags diag.Diagnostics
+	if n.IsNull() || n.IsUnknown() {
+		return nil, diags
+	}
+	var m map[string]interface{}
+	if err := json.Unmarshal([]byte(n.ValueString()), &m); err != nil {
+		diags.AddError("Invalid metadata_json object", err.Error())
+		return nil, diags
+	}
+	return &m, diags
+}
+
+func mapToNormalized(m *map[string]interface{}) jsontypes.Normalized {
+	if m == nil {
+		return jsontypes.NewNormalizedNull()
+	}
+	b, err := json.Marshal(*m)
+	if err != nil || string(b) == "null" {
+		return jsontypes.NewNormalizedNull()
+	}
+	return jsontypes.NewNormalizedValue(string(b))
 }
 
 // strOrEmpty maps a response *string to a framework String, empty when nil —

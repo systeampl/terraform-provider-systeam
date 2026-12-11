@@ -24,7 +24,11 @@ Manages an on-call schedule with participants.
 
 - `is_active` (Boolean) Whether the on-call schedule is active.
 - `participant` (Attributes List) Participants in the on-call rotation. (see [below for nested schema](#nestedatt--participant))
+- `rotation_end` (String) Optional rotation end timestamp (ISO-8601 / RFC3339).
+- `rotation_length` (Number) Number of rotation_unit intervals each participant stays on call.
+- `rotation_start` (String) Optional rotation start anchor timestamp (ISO-8601 / RFC3339). Server defaults to current day UTC when unset.
 - `rotation_type` (String) Rotation type: DAILY or WEEKLY.
+- `rotation_unit` (String) Rotation length unit: hour, day, or week.
 - `timezone` (String) Timezone for the schedule (e.g. 'Europe/Warsaw', 'UTC').
 
 ### Read-Only
@@ -34,10 +38,8 @@ Manages an on-call schedule with participants.
 <a id="nestedatt--participant"></a>
 ### Nested Schema for `participant`
 
-Required:
-
-- `user_id` (Number) ID of the participant user.
-
 Optional:
 
+- `pending_membership_id` (Number) ID of an invited pending org membership (when user_id is not yet created).
 - `position` (Number) Position in the rotation order.
+- `user_id` (Number) ID of the participant user (omit when referencing pending_membership_id).
