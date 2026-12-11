@@ -24,11 +24,15 @@ Manages a public status page.
 
 ### Optional
 
+- `accent_color` (String) Hex accent color for the status page (e.g. #10b981).
 - `custom_domain` (String) Custom domain for the status page.
 - `description` (String) Status page description.
+- `inbound_min_severity` (String) Minimum inbound incident severity displayed on the status page.
 - `is_active` (Boolean) Whether the status page is active.
 - `is_public` (Boolean) Whether the status page is publicly accessible.
 - `logo_url` (String) URL of the logo to display on the status page.
+- `show_inbound_incidents` (Boolean) Whether to show inbound on-call incidents on the status page.
+- `theme` (String) Visual theme for the status page (e.g. light, dark, system).
 
 ### Read-Only
 

@@ -25,9 +25,11 @@ Manages a service: an org-scoped catalog entry that incidents and checks attach 
 - `description` (String) An optional description.
 - `docs_url` (String) Link to the service's documentation.
 - `escalation_policy_id` (Number) The escalation policy incidents on this service route to.
+- `metadata_json` (String) Optional arbitrary JSON object of custom service metadata.
 - `notification_channel_ids` (Set of Number) Notification channels attached to this service.
 - `owner_team_id` (Number) The team that owns this service.
 - `repo_url` (String) Link to the service's source repository.
+- `slack_channel` (String) Slack channel associated with the service (e.g. #payments-alerts).
 - `tier` (String) Criticality tier: P1 (highest) through P4.
 
 ### Read-Only

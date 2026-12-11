@@ -48,6 +48,7 @@ type rawKey struct {
 	IsActive              bool   `json:"is_active"`
 	GroupingType          string `json:"grouping_type"`
 	GroupingWindowSeconds int    `json:"grouping_window_seconds"`
+	AlertTimeoutSeconds   *int   `json:"alert_timeout_seconds"`
 	Token                 string `json:"key,omitempty"`
 }
 
@@ -56,9 +57,9 @@ func (r *integrationKeyResource) Metadata(_ context.Context, req resource.Metada
 }
 
 func (r *integrationKeyResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
-	// The API has no update endpoint for integration keys, so every input is
-	// RequiresReplace: a change destroys the key and mints a new one (a new
-	// secret token). The token is returned only once, at creation.
+	// Most fields are RequiresReplace because the API only supports in-place
+	// PATCH for alert_timeout_seconds; changing any other input destroys the
+	// key and mints a new secret token (returned only once, at creation).
 	resp.Schema = schema.Schema{
 		Description: "Manages an inbound-events integration key. External systems (Alertmanager, " +
 			"Grafana, Prometheus, PagerDuty-format senders) authenticate with this key to raise " +
@@ -98,6 +99,10 @@ func (r *integrationKeyResource) Schema(_ context.Context, _ resource.SchemaRequ
 				Default:       int64default.StaticInt64(300),
 				Description:   "The grouping window in seconds (used when grouping_type is not 'none').",
 				PlanModifiers: []planmodifier.Int64{int64planmodifier.RequiresReplace()},
+			},
+			"alert_timeout_seconds": schema.Int64Attribute{
+				Optional:    true,
+				Description: "Optional auto-resolve timeout in seconds for firing alerts without a resolve signal (updated in place via PATCH without rotating the key).",
 			},
 			"token_prefix": schema.StringAttribute{
 				Computed:      true,
@@ -147,6 +152,7 @@ func (r *integrationKeyResource) Create(ctx context.Context, req resource.Create
 		EscalationPolicyId:    int(plan.EscalationPolicyID.ValueInt64()),
 		GroupingType:          sdkutil.StrPtr(plan.GroupingType),
 		GroupingWindowSeconds: sdkutil.IntPtr(plan.GroupingWindowSeconds),
+		AlertTimeoutSeconds:   sdkutil.IntPtr(plan.AlertTimeoutSeconds),
 	})
 	if err != nil {
 		resp.Diagnostics.AddError("Error creating integration key", err.Error())
@@ -209,14 +215,37 @@ func (r *integrationKeyResource) Read(ctx context.Context, req resource.ReadRequ
 	resp.State.RemoveResource(ctx)
 }
 
-func (r *integrationKeyResource) Update(_ context.Context, _ resource.UpdateRequest, resp *resource.UpdateResponse) {
-	// Every attribute is RequiresReplace, so Terraform never calls Update. If it
-	// somehow does, fail loudly rather than silently drift.
-	resp.Diagnostics.AddError(
-		"Integration keys cannot be updated in place",
-		"The API has no update endpoint for integration keys; changes replace the key. "+
-			"This is a provider bug if you see it — please report it.",
+func (r *integrationKeyResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan, prior IntegrationKeyModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	raw, err := r.sdk.IntegrationKeys.UpdateIntegrationKey(
+		ctx,
+		int(plan.OrganizationID.ValueInt64()),
+		int(plan.ID.ValueInt64()),
+		models.IntegrationKeyUpdate{
+			AlertTimeoutSeconds: sdkutil.IntPtr(plan.AlertTimeoutSeconds),
+		},
 	)
+	if err != nil {
+		resp.Diagnostics.AddError("Error updating integration key", err.Error())
+		return
+	}
+
+	var key rawKey
+	if err := json.Unmarshal(raw, &key); err != nil {
+		resp.Diagnostics.AddError("Error decoding integration key", err.Error())
+		return
+	}
+
+	// Preserve the creation-only secret token from prior state.
+	plan.Token = prior.Token
+	mapKeyToState(&key, &plan)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
 func (r *integrationKeyResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -260,6 +289,7 @@ func mapKeyToState(key *rawKey, m *IntegrationKeyModel) {
 	m.EscalationPolicyID = types.Int64Value(int64(key.EscalationPolicyID))
 	m.GroupingType = types.StringValue(key.GroupingType)
 	m.GroupingWindowSeconds = types.Int64Value(int64(key.GroupingWindowSeconds))
+	m.AlertTimeoutSeconds = sdkutil.Int(key.AlertTimeoutSeconds)
 	m.TokenPrefix = types.StringValue(key.TokenPrefix)
 	m.IsActive = types.BoolValue(key.IsActive)
 }

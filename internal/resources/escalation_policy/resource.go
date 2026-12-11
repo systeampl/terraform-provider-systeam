@@ -67,6 +67,12 @@ func (r *escalationPolicyResource) Schema(_ context.Context, _ resource.SchemaRe
 				Default:     booldefault.StaticBool(true),
 				Description: "Whether the escalation policy is active.",
 			},
+			"reminder_interval_minutes": schema.Int64Attribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     int64default.StaticInt64(0),
+				Description: "Minutes between repeat reminder notifications while an incident remains unacknowledged (0 disables reminders).",
+			},
 			"step": schema.ListNestedAttribute{
 				Optional:    true,
 				Description: "Ordered escalation steps.",
@@ -131,8 +137,9 @@ func (r *escalationPolicyResource) Create(ctx context.Context, req resource.Crea
 	}
 
 	policy, err := r.sdk.Oncall.CreatePolicy(ctx, int(plan.OrganizationID.ValueInt64()), models.CreatePolicyJSONRequestBody{
-		Name:  plan.Name.ValueString(),
-		Steps: stepsToSDK(plan.Steps),
+		Name:                    plan.Name.ValueString(),
+		ReminderIntervalMinutes: sdkutil.IntPtr(plan.ReminderIntervalMinutes),
+		Steps:                   stepsToSDK(plan.Steps),
 	})
 	if err != nil {
 		resp.Diagnostics.AddError("Error creating escalation policy", err.Error())
@@ -174,9 +181,10 @@ func (r *escalationPolicyResource) Update(ctx context.Context, req resource.Upda
 	name := plan.Name.ValueString()
 	isActive := plan.IsActive.ValueBool()
 	policy, err := r.sdk.Oncall.UpdatePolicy(ctx, int(plan.OrganizationID.ValueInt64()), int(plan.ID.ValueInt64()), models.UpdatePolicyJSONRequestBody{
-		Name:     &name,
-		IsActive: &isActive,
-		Steps:    stepsToSDK(plan.Steps),
+		Name:                    &name,
+		IsActive:                &isActive,
+		ReminderIntervalMinutes: sdkutil.IntPtr(plan.ReminderIntervalMinutes),
+		Steps:                   stepsToSDK(plan.Steps),
 	})
 	if err != nil {
 		resp.Diagnostics.AddError("Error updating escalation policy", err.Error())
@@ -246,6 +254,11 @@ func mapPolicyToState(policy *models.EscalationPolicyResponse, state *Escalation
 	state.Name = types.StringValue(policy.Name)
 	state.OrganizationID = types.Int64Value(int64(policy.OrganizationId))
 	state.IsActive = types.BoolValue(policy.IsActive)
+	if policy.ReminderIntervalMinutes != nil {
+		state.ReminderIntervalMinutes = types.Int64Value(int64(*policy.ReminderIntervalMinutes))
+	} else {
+		state.ReminderIntervalMinutes = types.Int64Value(0)
+	}
 
 	if policy.Steps != nil && len(*policy.Steps) > 0 {
 		steps := make([]EscalationStepModel, len(*policy.Steps))

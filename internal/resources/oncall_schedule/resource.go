@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	syschecks "github.com/systeampl/syschecks-go"
@@ -77,6 +78,33 @@ func (r *oncallScheduleResource) Schema(_ context.Context, _ resource.SchemaRequ
 					stringvalidator.OneOf("DAILY", "WEEKLY"),
 				},
 			},
+			"rotation_start": schema.StringAttribute{
+				Optional:      true,
+				Computed:      true,
+				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+				Description:   "Optional rotation start anchor timestamp (ISO-8601 / RFC3339). Server defaults to current day UTC when unset.",
+			},
+			"rotation_end": schema.StringAttribute{
+				Optional:      true,
+				Computed:      true,
+				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+				Description:   "Optional rotation end timestamp (ISO-8601 / RFC3339).",
+			},
+			"rotation_length": schema.Int64Attribute{
+				Optional:      true,
+				Computed:      true,
+				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
+				Description:   "Number of rotation_unit intervals each participant stays on call.",
+			},
+			"rotation_unit": schema.StringAttribute{
+				Optional:      true,
+				Computed:      true,
+				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+				Description:   "Rotation length unit: hour, day, or week.",
+				Validators: []validator.String{
+					stringvalidator.OneOf("hour", "day", "week"),
+				},
+			},
 			"is_active": schema.BoolAttribute{
 				Optional:    true,
 				Computed:    true,
@@ -89,8 +117,12 @@ func (r *oncallScheduleResource) Schema(_ context.Context, _ resource.SchemaRequ
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"user_id": schema.Int64Attribute{
-							Required:    true,
-							Description: "ID of the participant user.",
+							Optional:    true,
+							Description: "ID of the participant user (omit when referencing pending_membership_id).",
+						},
+						"pending_membership_id": schema.Int64Attribute{
+							Optional:    true,
+							Description: "ID of an invited pending org membership (when user_id is not yet created).",
 						},
 						"position": schema.Int64Attribute{
 							Optional:    true,
@@ -130,10 +162,14 @@ func (r *oncallScheduleResource) Create(ctx context.Context, req resource.Create
 	timezone := plan.Timezone.ValueString()
 	rotationType := plan.RotationType.ValueString()
 	schedule, err := r.sdk.Oncall.CreateSchedule(ctx, int(plan.OrganizationID.ValueInt64()), models.CreateScheduleJSONRequestBody{
-		Name:         plan.Name.ValueString(),
-		Timezone:     &timezone,
-		RotationType: &rotationType,
-		Participants: participantsToSDK(plan.Participants),
+		Name:           plan.Name.ValueString(),
+		Timezone:       &timezone,
+		RotationType:   &rotationType,
+		RotationStart:  sdkutil.StrPtr(plan.RotationStart),
+		RotationEnd:    sdkutil.StrPtr(plan.RotationEnd),
+		RotationLength: sdkutil.IntPtr(plan.RotationLength),
+		RotationUnit:   sdkutil.StrPtr(plan.RotationUnit),
+		Participants:   participantsToSDK(plan.Participants),
 	})
 	if err != nil {
 		resp.Diagnostics.AddError("Error creating on-call schedule", err.Error())
@@ -177,11 +213,15 @@ func (r *oncallScheduleResource) Update(ctx context.Context, req resource.Update
 	rotationType := plan.RotationType.ValueString()
 	isActive := plan.IsActive.ValueBool()
 	schedule, err := r.sdk.Oncall.UpdateSchedule(ctx, int(plan.OrganizationID.ValueInt64()), int(plan.ID.ValueInt64()), models.UpdateScheduleJSONRequestBody{
-		Name:         &name,
-		Timezone:     &timezone,
-		RotationType: &rotationType,
-		IsActive:     &isActive,
-		Participants: participantsToSDK(plan.Participants),
+		Name:           &name,
+		Timezone:       &timezone,
+		RotationType:   &rotationType,
+		RotationStart:  sdkutil.StrPtr(plan.RotationStart),
+		RotationEnd:    sdkutil.StrPtr(plan.RotationEnd),
+		RotationLength: sdkutil.IntPtr(plan.RotationLength),
+		RotationUnit:   sdkutil.StrPtr(plan.RotationUnit),
+		IsActive:       &isActive,
+		Participants:   participantsToSDK(plan.Participants),
 	})
 	if err != nil {
 		resp.Diagnostics.AddError("Error updating on-call schedule", err.Error())
@@ -246,8 +286,9 @@ func participantsToSDK(participants []OnCallParticipantModel) *[]models.Particip
 	for i, p := range participants {
 		pos := int(p.Position.ValueInt64())
 		out[i] = models.ParticipantSchema{
-			UserId:   int(p.UserID.ValueInt64()),
-			Position: &pos,
+			UserId:              sdkutil.IntPtr(p.UserID),
+			PendingMembershipId: sdkutil.IntPtr(p.PendingMembershipID),
+			Position:            &pos,
 		}
 	}
 	return &out
@@ -259,14 +300,31 @@ func mapScheduleToState(schedule *models.OncallScheduleResponse, state *OnCallSc
 	state.OrganizationID = types.Int64Value(int64(schedule.OrganizationId))
 	state.Timezone = types.StringValue(schedule.Timezone)
 	state.RotationType = types.StringValue(schedule.RotationType)
+	state.RotationStart = sdkutil.Str(schedule.RotationStart)
+	state.RotationEnd = sdkutil.Str(schedule.RotationEnd)
+	if !state.RotationLength.IsNull() || (schedule.RotationLength != nil && *schedule.RotationLength != 0) {
+		if schedule.RotationLength != nil {
+			state.RotationLength = types.Int64Value(int64(*schedule.RotationLength))
+		} else {
+			state.RotationLength = types.Int64Null()
+		}
+	}
+	if !state.RotationUnit.IsNull() || (schedule.RotationUnit != nil && *schedule.RotationUnit != "") {
+		if schedule.RotationUnit != nil && *schedule.RotationUnit != "" {
+			state.RotationUnit = types.StringValue(*schedule.RotationUnit)
+		} else {
+			state.RotationUnit = types.StringNull()
+		}
+	}
 	state.IsActive = types.BoolValue(schedule.IsActive)
 
 	if schedule.Participants != nil && len(*schedule.Participants) > 0 {
 		participants := make([]OnCallParticipantModel, len(*schedule.Participants))
 		for i, p := range *schedule.Participants {
 			participants[i] = OnCallParticipantModel{
-				UserID:   types.Int64Value(int64(p.UserId)),
-				Position: types.Int64Value(int64(p.Position)),
+				UserID:              sdkutil.Int(p.UserId),
+				PendingMembershipID: sdkutil.Int(p.PendingMembershipId),
+				Position:            types.Int64Value(int64(p.Position)),
 			}
 		}
 		state.Participants = participants

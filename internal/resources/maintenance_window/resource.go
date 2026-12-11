@@ -114,6 +114,16 @@ func (r *maintenanceWindowResource) Schema(_ context.Context, _ resource.SchemaR
 				Default:     booldefault.StaticBool(true),
 				Description: "Whether the maintenance window is active.",
 			},
+			"show_on_status_page": schema.BoolAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(false),
+				Description: "Whether to display this maintenance window on public status pages.",
+			},
+			"notify_before_minutes": schema.Int64Attribute{
+				Optional:    true,
+				Description: "Minutes before start_time to send an advance maintenance notification.",
+			},
 		},
 	}
 }
@@ -144,15 +154,17 @@ func (r *maintenanceWindowResource) Create(ctx context.Context, req resource.Cre
 	projectIDs := extractIntList(ctx, plan.ProjectIDs)
 
 	createReq := models.CreateMaintenanceWindowJSONRequestBody{
-		Name:              plan.Name.ValueString(),
-		Description:       sdkutil.StrPtr(plan.Description),
-		StartTime:         plan.StartTime.ValueString(),
-		EndTime:           plan.EndTime.ValueString(),
-		Timezone:          sdkutil.StrPtr(plan.Timezone),
-		CheckIds:          &checkIDs,
-		ProjectIds:        &projectIDs,
-		IsRecurring:       plan.IsRecurring.ValueBoolPointer(),
-		RecurrencePattern: normToPattern(plan.RecurrencePattern),
+		Name:                plan.Name.ValueString(),
+		Description:         sdkutil.StrPtr(plan.Description),
+		StartTime:           plan.StartTime.ValueString(),
+		EndTime:             plan.EndTime.ValueString(),
+		Timezone:            sdkutil.StrPtr(plan.Timezone),
+		CheckIds:            &checkIDs,
+		ProjectIds:          &projectIDs,
+		IsRecurring:         plan.IsRecurring.ValueBoolPointer(),
+		RecurrencePattern:   normToPattern(plan.RecurrencePattern),
+		ShowOnStatusPage:    sdkutil.BoolPtr(plan.ShowOnStatusPage),
+		NotifyBeforeMinutes: sdkutil.IntPtr(plan.NotifyBeforeMinutes),
 	}
 	if !plan.OrganizationID.IsNull() && !plan.OrganizationID.IsUnknown() {
 		v := int(plan.OrganizationID.ValueInt64())
@@ -201,16 +213,18 @@ func (r *maintenanceWindowResource) Update(ctx context.Context, req resource.Upd
 	projectIDs := extractIntList(ctx, plan.ProjectIDs)
 
 	updateReq := models.UpdateMaintenanceWindowJSONRequestBody{
-		Name:              plan.Name.ValueStringPointer(),
-		Description:       sdkutil.StrPtr(plan.Description),
-		StartTime:         plan.StartTime.ValueStringPointer(),
-		EndTime:           plan.EndTime.ValueStringPointer(),
-		Timezone:          sdkutil.StrPtr(plan.Timezone),
-		CheckIds:          &checkIDs,
-		ProjectIds:        &projectIDs,
-		IsRecurring:       plan.IsRecurring.ValueBoolPointer(),
-		IsActive:          plan.IsActive.ValueBoolPointer(),
-		RecurrencePattern: normToPattern(plan.RecurrencePattern),
+		Name:                plan.Name.ValueStringPointer(),
+		Description:         sdkutil.StrPtr(plan.Description),
+		StartTime:           plan.StartTime.ValueStringPointer(),
+		EndTime:             plan.EndTime.ValueStringPointer(),
+		Timezone:            sdkutil.StrPtr(plan.Timezone),
+		CheckIds:            &checkIDs,
+		ProjectIds:          &projectIDs,
+		IsRecurring:         plan.IsRecurring.ValueBoolPointer(),
+		IsActive:            plan.IsActive.ValueBoolPointer(),
+		RecurrencePattern:   normToPattern(plan.RecurrencePattern),
+		ShowOnStatusPage:    sdkutil.BoolPtr(plan.ShowOnStatusPage),
+		NotifyBeforeMinutes: sdkutil.IntPtr(plan.NotifyBeforeMinutes),
 	}
 
 	mw, err := r.sdk.Maintenance.UpdateMaintenanceWindow(ctx, int(plan.ID.ValueInt64()), updateReq)
@@ -283,7 +297,7 @@ func keepIfSameInstant(prior types.String, api string) types.String {
 	return types.StringValue(api)
 }
 
-func mapMaintenanceWindowToState(mw *models.MaintenanceWindowResponse, state *MaintenanceWindowModel) {
+func mapMaintenanceWindowToState(mw *models.MaintenanceWindowOut, state *MaintenanceWindowModel) {
 	state.ID = types.Int64Value(int64(mw.Id))
 	state.Name = types.StringValue(mw.Name)
 	state.Description = types.StringValue(derefStr(mw.Description))
@@ -292,6 +306,8 @@ func mapMaintenanceWindowToState(mw *models.MaintenanceWindowResponse, state *Ma
 	state.Timezone = types.StringValue(derefStr(mw.Timezone))
 	state.IsRecurring = types.BoolValue(derefBool(mw.IsRecurring))
 	state.IsActive = types.BoolValue(mw.IsActive)
+	state.ShowOnStatusPage = types.BoolValue(derefBool(mw.ShowOnStatusPage))
+	state.NotifyBeforeMinutes = sdkutil.Int(mw.NotifyBeforeMinutes)
 	if mw.OrganizationId != nil {
 		state.OrganizationID = types.Int64Value(int64(*mw.OrganizationId))
 	} else {

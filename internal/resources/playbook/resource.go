@@ -31,7 +31,7 @@ var validActionTypes = []string{
 	"create_jira_ticket", "auto_ack", "auto_resolve", "update_status_page",
 	"notify_subscribers", "run_escalation", "outbound_webhook",
 	"create_slack_channel", "add_links", "title_enrichment",
-	"send_custom_notification", "manual_step",
+	"send_custom_notification", "manual_step", "wait",
 }
 
 var validTriggerTypes = []string{
@@ -89,7 +89,7 @@ func (r *playbookResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 				CustomType:  jsontypes.NormalizedType{},
 				Optional:    true,
 				Computed:    true,
-				Description: "JSON object of extra conditions the trigger must match.",
+				Description: "Strict JSON object matching PlaybookConditions: {logic: \"AND\"|\"OR\", conditions: [{field, operator, value}]} (unknown keys are rejected).",
 			},
 			"service_id": schema.Int64Attribute{
 				Optional:    true,
@@ -102,7 +102,9 @@ func (r *playbookResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 				Description: "Suppress the product's default notifications while this playbook runs.",
 			},
 			"is_active": schema.BoolAttribute{
+				Optional:    true,
 				Computed:    true,
+				Default:     booldefault.StaticBool(true),
 				Description: "Whether the playbook is active.",
 			},
 		},
@@ -180,12 +182,20 @@ func (r *playbookResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 
+	triggerConds, tcDiags := playbookConditionsFromNormalized(plan.TriggerConditions)
+	resp.Diagnostics.Append(tcDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	suppress := plan.SuppressDefaultNotifications.ValueBool()
+	isActive := plan.IsActive.ValueBool()
 	pb, err := r.sdk.Playbooks.CreatePlaybook(ctx, int(plan.OrganizationID.ValueInt64()), models.CreatePlaybookJSONRequestBody{
 		Name:                         plan.Name.ValueString(),
 		Description:                  sdkutil.StrPtr(plan.Description),
+		IsActive:                     &isActive,
 		TriggerType:                  plan.TriggerType.ValueString(),
-		TriggerConditions:            objectFromNormalized(plan.TriggerConditions),
+		TriggerConditions:            triggerConds,
 		ServiceId:                    sdkutil.IntPtr(plan.ServiceID),
 		SuppressDefaultNotifications: &suppress,
 		Steps:                        stepsToSDK(plan.Steps),
@@ -233,14 +243,22 @@ func (r *playbookResource) Update(ctx context.Context, req resource.UpdateReques
 		return
 	}
 
+	triggerConds, tcDiags := playbookConditionsFromNormalized(plan.TriggerConditions)
+	resp.Diagnostics.Append(tcDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	name := plan.Name.ValueString()
 	triggerType := plan.TriggerType.ValueString()
 	suppress := plan.SuppressDefaultNotifications.ValueBool()
+	isActive := plan.IsActive.ValueBool()
 	pb, err := r.sdk.Playbooks.UpdatePlaybook(ctx, int(plan.OrganizationID.ValueInt64()), int(plan.ID.ValueInt64()), models.UpdatePlaybookJSONRequestBody{
 		Name:                         &name,
 		Description:                  sdkutil.StrPtr(plan.Description),
+		IsActive:                     &isActive,
 		TriggerType:                  &triggerType,
-		TriggerConditions:            objectFromNormalized(plan.TriggerConditions),
+		TriggerConditions:            triggerConds,
 		ServiceId:                    sdkutil.IntPtr(plan.ServiceID),
 		SuppressDefaultNotifications: &suppress,
 		Steps:                        stepsToSDK(plan.Steps),
@@ -371,6 +389,23 @@ func mapPlaybookToState(pb *models.PlaybookResponse, m *PlaybookModel) diag.Diag
 	}
 	m.Steps = steps
 	return diags
+}
+
+// playbookConditionsFromNormalized strictly decodes trigger_conditions JSON into
+// models.PlaybookConditions, rejecting unknown keys so schema typos fail early.
+func playbookConditionsFromNormalized(n jsontypes.Normalized) (*models.PlaybookConditions, diag.Diagnostics) {
+	var diags diag.Diagnostics
+	if n.IsNull() || n.IsUnknown() {
+		return nil, diags
+	}
+	var pc models.PlaybookConditions
+	dec := json.NewDecoder(strings.NewReader(n.ValueString()))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&pc); err != nil {
+		diags.AddError("Invalid trigger_conditions JSON", err.Error())
+		return nil, diags
+	}
+	return &pc, diags
 }
 
 // objectFromNormalized decodes a normalized JSON object into the SDK's map shape,

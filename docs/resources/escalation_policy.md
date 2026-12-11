@@ -23,6 +23,7 @@ Manages an escalation policy with ordered steps.
 ### Optional
 
 - `is_active` (Boolean) Whether the escalation policy is active.
+- `reminder_interval_minutes` (Number) Minutes between repeat reminder notifications while an incident remains unacknowledged (0 disables reminders).
 - `step` (Attributes List) Ordered escalation steps. (see [below for nested schema](#nestedatt--step))
 
 ### Read-Only

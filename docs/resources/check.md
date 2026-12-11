@@ -32,6 +32,8 @@ Manages a health check.
 - `auth_method` (String) Authentication method (uptime checks). Server default: NONE.
 - `auth_password` (String, Sensitive) HTTP basic-auth password. Write-only: encrypted server-side, never read back.
 - `auth_username` (String) HTTP basic-auth username.
+- `bot_ua_comparison_enabled` (Boolean) Compare HTTP response seen by browser vs bot user-agents.
+- `bot_ua_interval` (Number) Interval in seconds between bot user-agent comparison probes (900-86400).
 - `check_source_critical` (String) Per-source criticality config as JSON.
 - `content_change_enabled` (Boolean) Alert when the response content changes unexpectedly.
 - `content_change_severity` (String) notify, degraded, or down.
@@ -55,7 +57,10 @@ Manages a health check.
 - `db_type` (String) Database engine (database checks): postgresql, mysql, mongodb, redis.
 - `db_username` (String) Database username (database checks).
 - `description` (String) Check description.
+- `dns_change_alert_channel_ids` (String) Comma-separated channel IDs for DNS change alerts.
+- `dns_change_detection_enabled` (Boolean) Alert when observed DNS records change from the approved snapshot.
 - `dns_dkim_selector` (String) DKIM selector to check.
+- `dns_dnssec_enabled` (Boolean) Validate DNSSEC signatures for this DNS check.
 - `dns_expected_ips` (List of String) Expected IPs for DNS-hijacking detection (dns checks).
 - `dns_expected_value` (String) Expected DNS record value (dns checks).
 - `dns_hijack_alert_channel_ids` (String) Channel IDs for hijack alerts.
@@ -68,13 +73,17 @@ Manages a health check.
 - `dns_txt_monitoring_enabled` (Boolean) Enable TXT (SPF/DKIM/DMARC) monitoring.
 - `escalation_policy_id` (Number) ID of the escalation policy.
 - `expected_status_codes` (List of Number) Accepted HTTP status codes (uptime checks). Defaults to [200] server-side.
+- `flap_detection_enabled` (Boolean) Enable flap detection to dampen rapid UP/DOWN oscillation alerts.
+- `flap_threshold` (Number) State transitions within flap_window_minutes before marking the check as flapping.
+- `flap_window_minutes` (Number) Sliding window in minutes used for flap detection.
 - `ftp_passive` (Boolean) Use passive mode.
 - `ftp_password` (String, Sensitive) FTP password. Write-only: encrypted server-side, never read back.
 - `ftp_path` (String) Path to list/verify.
 - `ftp_protocol` (String) FTP, FTPS or SFTP.
 - `ftp_username` (String) FTP username (empty for anonymous).
 - `geo_content_consistency_enabled` (Boolean) Alert when geo-distributed agents see inconsistent content.
-- `geo_monitoring_enabled` (Boolean) Enable geo-distributed monitoring.
+- `geo_excluded_locations` (List of Number) Geo location IDs to exclude from running this check.
+- `geo_monitoring_enabled` (Boolean) Run the check from geo agents. Defaults per check type when unset, like the web UI.
 - `grace_period` (Number) Grace period in seconds before marking as down.
 - `host` (String) Host to check (icmp, tcp, udp, dns, ftp checks).
 - `http_body` (String) Request body (POST/PUT/PATCH).
@@ -108,6 +117,13 @@ Manages a health check.
 - `mail_smtp_port` (Number) SMTP port (25/465/587).
 - `mail_smtp_starttls` (Boolean) Check STARTTLS support.
 - `oidc_config` (String) OIDC identity-provider check configuration as JSON (oidc checks).
+- `owner_user_id` (Number) Optional user ID that owns this check (set at creation time).
+- `pagespeed_budget_load_ms` (Number) Maximum page load time in milliseconds before alerting.
+- `pagespeed_budget_score` (Number) Minimum Lighthouse performance score (0-100) before alerting.
+- `pagespeed_budget_size_kb` (Number) Maximum page transfer size in kilobytes before alerting.
+- `pagespeed_enabled` (Boolean) Enable PageSpeed/Lighthouse performance audits for this check.
+- `pagespeed_excluded_locations` (List of Number) Geo location IDs excluded from PageSpeed runs.
+- `pagespeed_interval` (Number) Interval in seconds between PageSpeed runs. Defaults server-side (86400s) and is bounded by your plan minimum.
 - `ping_count` (Number) Number of ICMP pings to send.
 - `port` (Number) Port number (tcp, udp, ftp checks).
 - `response_assertions` (String) Response assertions as a JSON array (http/uptime checks).

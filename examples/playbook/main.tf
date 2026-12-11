@@ -15,8 +15,11 @@ resource "systeam_playbook" "sev1" {
   organization_id = var.organization_id
   name            = "SEV1 Auto-Response"
   description     = "Escalate, open a war room and set severity for high-priority inbound incidents."
-  trigger_type    = "inbound_incident_created"
-  trigger_conditions = jsonencode({ severity = "critical" })
+  trigger_type = "inbound_incident_created"
+  trigger_conditions = jsonencode({
+    logic      = "AND"
+    conditions = [{ field = "severity", operator = "equals", value = "critical" }]
+  })
 
   step {
     step_order  = 1

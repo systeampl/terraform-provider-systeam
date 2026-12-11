@@ -101,7 +101,7 @@ func (r *contactMethodResource) Create(ctx context.Context, req resource.CreateR
 		return
 	}
 
-	cm, err := r.sdk.ContactMethods.CreateContactMethod(ctx, models.CreateContactMethodJSONRequestBody{
+	created, err := r.sdk.ContactMethods.CreateContactMethod(ctx, models.CreateContactMethodJSONRequestBody{
 		Kind:  plan.Kind.ValueString(),
 		Value: sdkutil.StrPtr(plan.Value),
 		Label: sdkutil.StrPtr(plan.Label),
@@ -109,6 +109,16 @@ func (r *contactMethodResource) Create(ctx context.Context, req resource.CreateR
 	if err != nil {
 		resp.Diagnostics.AddError("Error creating contact method", err.Error())
 		return
+	}
+
+	cm := &models.ContactMethodResponse{
+		CreatedAt: created.CreatedAt,
+		Enabled:   created.Enabled,
+		Id:        created.Id,
+		Kind:      created.Kind,
+		Label:     created.Label,
+		Value:     created.Value,
+		Verified:  created.Verified,
 	}
 
 	// The create endpoint ignores enabled (it always starts enabled=true) and

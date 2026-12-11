@@ -61,11 +61,27 @@ type CheckModel struct {
 	ContentMatchSelector      types.String `tfsdk:"content_match_selector"`
 	ContentMatchExtract       types.String `tfsdk:"content_match_extract"`
 	ContentMatchAttribute     types.String `tfsdk:"content_match_attribute"`
-	// Content change / geo consistency monitoring
+	// Content change / geo consistency / bot UA comparison monitoring
 	ContentChangeEnabled         types.Bool   `tfsdk:"content_change_enabled"`
 	ContentChangeSeverity        types.String `tfsdk:"content_change_severity"`
 	ContentIgnorePatterns        types.List   `tfsdk:"content_ignore_patterns"` // list[string]
 	GeoContentConsistencyEnabled types.Bool   `tfsdk:"geo_content_consistency_enabled"`
+	BotUAComparisonEnabled       types.Bool   `tfsdk:"bot_ua_comparison_enabled"`
+	BotUAInterval                types.Int64  `tfsdk:"bot_ua_interval"`
+	// Flap detection
+	FlapDetectionEnabled types.Bool  `tfsdk:"flap_detection_enabled"`
+	FlapThreshold        types.Int64 `tfsdk:"flap_threshold"`
+	FlapWindowMinutes    types.Int64 `tfsdk:"flap_window_minutes"`
+	// PageSpeed monitoring
+	PagespeedEnabled           types.Bool  `tfsdk:"pagespeed_enabled"`
+	PagespeedInterval          types.Int64 `tfsdk:"pagespeed_interval"`
+	PagespeedBudgetScore       types.Int64 `tfsdk:"pagespeed_budget_score"`
+	PagespeedBudgetLoadMs      types.Int64 `tfsdk:"pagespeed_budget_load_ms"`
+	PagespeedBudgetSizeKb      types.Int64 `tfsdk:"pagespeed_budget_size_kb"`
+	PagespeedExcludedLocations types.List  `tfsdk:"pagespeed_excluded_locations"` // list[int]
+	// Ownership & geo exclusions
+	OwnerUserID          types.Int64 `tfsdk:"owner_user_id"`
+	GeoExcludedLocations types.List  `tfsdk:"geo_excluded_locations"` // list[int]
 	// HTTP form login
 	HTTPFormLoginEnabled       types.Bool   `tfsdk:"http_form_login_enabled"`
 	HTTPFormLoginURL           types.String `tfsdk:"http_form_login_url"`
@@ -81,6 +97,9 @@ type CheckModel struct {
 	DNSSOAAlertOnChange      types.Bool   `tfsdk:"dns_soa_alert_on_change"`
 	DNSHijackAlertEnabled    types.Bool   `tfsdk:"dns_hijack_alert_enabled"`
 	DNSHijackAlertChannelIDs types.String `tfsdk:"dns_hijack_alert_channel_ids"`
+	DNSChangeDetection       types.Bool   `tfsdk:"dns_change_detection_enabled"`
+	DNSChangeAlertChannelIDs types.String `tfsdk:"dns_change_alert_channel_ids"`
+	DNSDNSSECEnabled         types.Bool   `tfsdk:"dns_dnssec_enabled"`
 	DNSTXTMonitoringEnabled  types.Bool   `tfsdk:"dns_txt_monitoring_enabled"`
 	DNSDKIMSelector          types.String `tfsdk:"dns_dkim_selector"`
 	DNSMultiRecordEnabled    types.Bool   `tfsdk:"dns_multi_record_enabled"`
