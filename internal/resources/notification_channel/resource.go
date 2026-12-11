@@ -21,6 +21,8 @@ import (
 	"github.com/systeampl/terraform-provider-systeam/internal/sdkutil"
 )
 
+const maskedConfigSentinel = "******"
+
 var (
 	_ resource.Resource                = &notificationChannelResource{}
 	_ resource.ResourceWithConfigure   = &notificationChannelResource{}
@@ -68,8 +70,11 @@ func (r *notificationChannelResource) Schema(_ context.Context, _ resource.Schem
 				},
 			},
 			"config": schema.MapAttribute{
-				Required:    true,
-				Description: "Channel configuration as key-value pairs. Keys and values depend on the channel_type.",
+				Required: true,
+				Description: "Channel configuration as key-value string pairs. Keys depend on channel_type, e.g. " +
+					"email: { recipients = \"ops@example.com,oncall@example.com\" } (comma-separated string); " +
+					"slack/discord/msteams: { webhook_url = \"https://...\" }; " +
+					"webhook: { url = \"https://...\" }.",
 				ElementType: types.StringType,
 			},
 			"is_active": schema.BoolAttribute{
@@ -138,7 +143,7 @@ func (r *notificationChannelResource) Create(ctx context.Context, req resource.C
 		return
 	}
 
-	resp.Diagnostics.Append(mapChannelToState(ctx, channel, &plan)...)
+	resp.Diagnostics.Append(mapChannelToState(ctx, channel, &plan, configMap)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
@@ -147,6 +152,15 @@ func (r *notificationChannelResource) Read(ctx context.Context, req resource.Rea
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
+	}
+
+	var priorConfig map[string]string
+	if !state.Config.IsNull() && !state.Config.IsUnknown() {
+		priorConfig = make(map[string]string)
+		resp.Diagnostics.Append(state.Config.ElementsAs(ctx, &priorConfig, false)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
 	}
 
 	channel, err := r.sdk.NotificationChannels.GetChannel(ctx, int(state.ID.ValueInt64()))
@@ -159,13 +173,15 @@ func (r *notificationChannelResource) Read(ctx context.Context, req resource.Rea
 		return
 	}
 
-	resp.Diagnostics.Append(mapChannelToState(ctx, channel, &state)...)
+	resp.Diagnostics.Append(mapChannelToState(ctx, channel, &state, priorConfig)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
 func (r *notificationChannelResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan NotificationChannelModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	var priorState NotificationChannelModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &priorState)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -176,9 +192,42 @@ func (r *notificationChannelResource) Update(ctx context.Context, req resource.U
 		return
 	}
 
+	var priorConfig map[string]string
+	if !priorState.Config.IsNull() && !priorState.Config.IsUnknown() {
+		priorConfig = make(map[string]string)
+		resp.Diagnostics.Append(priorState.Config.ElementsAs(ctx, &priorConfig, false)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+
 	apiConfig := make(map[string]any, len(configMap))
 	for k, v := range configMap {
 		apiConfig[k] = v
+	}
+
+	// Preserve server-generated masked secrets (such as webhook signing_secret) that are
+	// not managed in HCL so PUT's full config replacement does not wipe them. A key that
+	// previously held a non-masked value in state and was removed from plan is intentionally
+	// dropped rather than preserved.
+	existing, err := r.sdk.NotificationChannels.GetChannel(ctx, int(plan.ID.ValueInt64()))
+	if err != nil {
+		resp.Diagnostics.AddError("Error reading notification channel before update", err.Error())
+		return
+	}
+	if existing != nil && existing.Config != nil {
+		for k, v := range *existing.Config {
+			if fmt.Sprintf("%v", v) != maskedConfigSentinel {
+				continue
+			}
+			if _, inPlan := configMap[k]; inPlan {
+				continue
+			}
+			if prev, inPrior := priorConfig[k]; inPrior && prev != "" && prev != maskedConfigSentinel {
+				continue
+			}
+			apiConfig[k] = maskedConfigSentinel
+		}
 	}
 
 	name := plan.Name.ValueString()
@@ -196,7 +245,7 @@ func (r *notificationChannelResource) Update(ctx context.Context, req resource.U
 		return
 	}
 
-	resp.Diagnostics.Append(mapChannelToState(ctx, channel, &plan)...)
+	resp.Diagnostics.Append(mapChannelToState(ctx, channel, &plan, configMap)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
@@ -224,7 +273,7 @@ func (r *notificationChannelResource) ImportState(ctx context.Context, req resou
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
 }
 
-func mapChannelToState(ctx context.Context, channel *models.NotificationChannelResponse, state *NotificationChannelModel) diag.Diagnostics {
+func mapChannelToState(ctx context.Context, channel *models.NotificationChannelResponse, state *NotificationChannelModel, priorConfig map[string]string) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	state.ID = types.Int64Value(int64(channel.Id))
@@ -241,7 +290,19 @@ func mapChannelToState(ctx context.Context, channel *models.NotificationChannelR
 	configMap := make(map[string]string)
 	if channel.Config != nil {
 		for k, v := range *channel.Config {
-			configMap[k] = fmt.Sprintf("%v", v)
+			sv := fmt.Sprintf("%v", v)
+			if sv == maskedConfigSentinel && priorConfig != nil {
+				prev, ok := priorConfig[k]
+				if !ok {
+					// Server-generated masked key (e.g. webhook signing_secret) not configured in HCL.
+					continue
+				}
+				if prev != "" && prev != maskedConfigSentinel {
+					configMap[k] = prev
+					continue
+				}
+			}
+			configMap[k] = sv
 		}
 	}
 	tfMap, d := types.MapValueFrom(ctx, types.StringType, configMap)
