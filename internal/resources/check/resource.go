@@ -677,7 +677,26 @@ func (r *checkResource) Create(ctx context.Context, req resource.CreateRequest, 
 			DnsDnssecEnabled:          boolPtr(plan.DNSDNSSECEnabled.ValueBool()),
 		})
 		if uerr != nil {
-			resp.Diagnostics.AddError("Error applying post-create DNS settings on check", uerr.Error())
+			if _, derr := r.sdk.Checks.RemoveCheck(ctx, check.Id); derr != nil && !sdkutil.IsNotFound(derr) {
+				// Automatic rollback failed: persist the newly created check into
+				// Terraform state so Terraform tracks check.Id instead of leaking
+				// an untracked check or creating duplicates on retry.
+				resp.Diagnostics.Append(mapCheckToState(ctx, check, &plan)...)
+				resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+				resp.Diagnostics.AddError(
+					"Error applying post-create DNS settings on check (rollback failed)",
+					fmt.Sprintf(
+						"Check %d was created, but applying DNS settings failed (%v) and automatic rollback delete also failed (%v). "+
+							"Partial state has been saved for check ID %d; run terraform apply to reconcile DNS settings or terraform destroy to remove it.",
+						check.Id, uerr, derr, check.Id,
+					),
+				)
+				return
+			}
+			resp.Diagnostics.AddError(
+				"Error applying post-create DNS settings on check",
+				fmt.Sprintf("Applying DNS settings failed (%v). Newly created check %d was rolled back.", uerr, check.Id),
+			)
 			return
 		}
 		check = updated

@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	syschecks "github.com/systeampl/syschecks-go"
 	"github.com/systeampl/syschecks-go/models"
 	"github.com/systeampl/terraform-provider-systeam/internal/sdkutil"
@@ -134,5 +138,158 @@ func TestGeoMonitoringOmittedOnWireWhenUnset(t *testing.T) {
 	}
 	if _, present := body["geo_monitoring_enabled"]; present {
 		t.Fatalf("unset geo_monitoring_enabled must not be sent on wire, got body=%v", body)
+	}
+}
+
+func makeDNSCreatePlan(t *testing.T, s schema.Schema) tfsdk.Plan {
+	t.Helper()
+	ctx := context.Background()
+	model := CheckModel{
+		ID:                         types.Int64Unknown(),
+		Name:                       types.StringValue("dns-rollback-test"),
+		ProjectID:                  types.Int64Value(93),
+		Type:                       types.StringValue("dns"),
+		URL:                        types.StringValue("example.com"),
+		DNSChangeDetection:         types.BoolValue(true),
+		DNSChangeAlertChannelIDs:   types.StringValue("12"),
+		DNSDNSSECEnabled:           types.BoolValue(true),
+		ExpectedStatusCodes:        types.ListNull(types.Int64Type),
+		DNSExpectedIPs:             types.ListNull(types.StringType),
+		AssignedAgentIDs:           types.ListNull(types.Int64Type),
+		GeoExcludedLocations:       types.ListNull(types.Int64Type),
+		PagespeedExcludedLocations: types.ListNull(types.Int64Type),
+		ContentIgnorePatterns:      types.ListNull(types.StringType),
+		HTTPHeaders:                jsontypes.NewNormalizedNull(),
+		HTTPFormLoginData:          jsontypes.NewNormalizedNull(),
+		APIScenarioSteps:           jsontypes.NewNormalizedNull(),
+		APIScenarioSecrets:         jsontypes.NewNormalizedNull(),
+		OIDCConfig:                 jsontypes.NewNormalizedNull(),
+		DNSRecordsConfig:           jsontypes.NewNormalizedNull(),
+		CheckSourceCritical:        jsontypes.NewNormalizedNull(),
+		ResponseAssertions:         jsontypes.NewNormalizedNull(),
+	}
+	plan := tfsdk.Plan{
+		Schema: s,
+		Raw:    tftypes.NewValue(s.Type().TerraformType(ctx), nil),
+	}
+	if diags := plan.Set(ctx, &model); diags.HasError() {
+		t.Fatalf("plan.Set failed: %v", diags)
+	}
+	return plan
+}
+
+func TestCreatePostCreateDNSPatchFailureRollsBackCheck(t *testing.T) {
+	ctx := context.Background()
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/checks/":
+			_, _ = w.Write([]byte(`{"id":77,"uuid":"u-77","name":"dns-rollback-test","project_id":93,"type":"dns","url":"example.com","dns_change_detection_enabled":false,"dns_dnssec_enabled":false}`))
+		case (r.Method == http.MethodPut || r.Method == http.MethodPatch) && r.URL.Path == "/api/checks/77":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"detail":"dns patch boom"}`))
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/checks/77":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"message":"deleted"}`))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c, err := syschecks.New(srv.URL, "pat_test")
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	res := &checkResource{sdk: c}
+	var sresp resource.SchemaResponse
+	res.Schema(ctx, resource.SchemaRequest{}, &sresp)
+
+	resp := resource.CreateResponse{
+		State: tfsdk.State{
+			Schema: sresp.Schema,
+			Raw:    tftypes.NewValue(sresp.Schema.Type().TerraformType(ctx), nil),
+		},
+	}
+	res.Create(ctx, resource.CreateRequest{Plan: makeDNSCreatePlan(t, sresp.Schema)}, &resp)
+
+	if !resp.Diagnostics.HasError() {
+		t.Fatalf("expected error diagnostic on post-create DNS PATCH failure")
+	}
+	if !resp.State.Raw.IsNull() {
+		t.Fatalf("state must remain null when rollback delete succeeds, got: %v", resp.State.Raw)
+	}
+	if len(calls) != 3 || calls[2] != "DELETE /api/checks/77" {
+		t.Fatalf("expected POST -> UPDATE -> DELETE rollback sequence, got %v", calls)
+	}
+	diagText := resp.Diagnostics.Errors()[0].Detail()
+	if !strings.Contains(diagText, "77") || !strings.Contains(diagText, "rolled back") {
+		t.Fatalf("expected rollback message mentioning check 77, got: %q", diagText)
+	}
+}
+
+func TestCreatePostCreateDNSPatchFailureRollbackFailsSavesPartialState(t *testing.T) {
+	ctx := context.Background()
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/checks/":
+			_, _ = w.Write([]byte(`{"id":88,"uuid":"u-88","name":"dns-rollback-test","project_id":93,"type":"dns","url":"example.com","dns_change_detection_enabled":false,"dns_dnssec_enabled":false}`))
+		case (r.Method == http.MethodPut || r.Method == http.MethodPatch) && r.URL.Path == "/api/checks/88":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"detail":"dns patch boom"}`))
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/checks/88":
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"detail":"delete unavailable"}`))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c, err := syschecks.New(srv.URL, "pat_test")
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	res := &checkResource{sdk: c}
+	var sresp resource.SchemaResponse
+	res.Schema(ctx, resource.SchemaRequest{}, &sresp)
+
+	resp := resource.CreateResponse{
+		State: tfsdk.State{
+			Schema: sresp.Schema,
+			Raw:    tftypes.NewValue(sresp.Schema.Type().TerraformType(ctx), nil),
+		},
+	}
+	res.Create(ctx, resource.CreateRequest{Plan: makeDNSCreatePlan(t, sresp.Schema)}, &resp)
+
+	if !resp.Diagnostics.HasError() {
+		t.Fatalf("expected error diagnostic when both PATCH and rollback DELETE fail")
+	}
+	if resp.State.Raw.IsNull() {
+		t.Fatalf("partial state must be persisted when rollback DELETE fails so Terraform tracks check 88")
+	}
+	var saved CheckModel
+	if diags := resp.State.Get(ctx, &saved); diags.HasError() {
+		t.Fatalf("State.Get failed: %v", diags)
+	}
+	if saved.ID.ValueInt64() != 88 {
+		t.Fatalf("saved state ID = %v, want 88", saved.ID)
+	}
+	if saved.DNSChangeDetection.ValueBool() {
+		t.Fatalf("saved state must reflect server-side dns_change_detection_enabled=false so next apply reconciles")
+	}
+	if len(calls) != 3 || calls[2] != "DELETE /api/checks/88" {
+		t.Fatalf("expected POST -> UPDATE -> DELETE attempt sequence, got %v", calls)
+	}
+	diagText := resp.Diagnostics.Errors()[0].Detail()
+	if !strings.Contains(diagText, "88") || !strings.Contains(diagText, "Partial state") {
+		t.Fatalf("expected diagnostic with check ID 88 and partial-state recovery info, got: %q", diagText)
 	}
 }
