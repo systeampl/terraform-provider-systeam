@@ -289,7 +289,7 @@ func TestCreatePostCreateDNSPatchFailureRollbackFailsSavesPartialState(t *testin
 		t.Fatalf("expected POST -> UPDATE -> DELETE attempt sequence, got %v", calls)
 	}
 	diagText := resp.Diagnostics.Errors()[0].Detail()
-	if !strings.Contains(diagText, "88") || !strings.Contains(diagText, "Partial state") {
-		t.Fatalf("expected diagnostic with check ID 88 and partial-state recovery info, got: %q", diagText)
+	if !strings.Contains(diagText, "88") || !strings.Contains(diagText, "tainted") || !strings.Contains(diagText, "terraform untaint") {
+		t.Fatalf("expected diagnostic with check ID 88, taint warning, and untaint recovery command, got: %q", diagText)
 	}
 }

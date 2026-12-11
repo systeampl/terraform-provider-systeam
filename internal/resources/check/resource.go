@@ -680,15 +680,20 @@ func (r *checkResource) Create(ctx context.Context, req resource.CreateRequest, 
 			if _, derr := r.sdk.Checks.RemoveCheck(ctx, check.Id); derr != nil && !sdkutil.IsNotFound(derr) {
 				// Automatic rollback failed: persist the newly created check into
 				// Terraform state so Terraform tracks check.Id instead of leaking
-				// an untracked check or creating duplicates on retry.
+				// an untracked check. Returning an error from Create causes
+				// Terraform to mark this resource tainted, so direct apply would
+				// replace it; instruct the operator to untaint first for in-place
+				// reconciliation without losing check history.
 				resp.Diagnostics.Append(mapCheckToState(ctx, check, &plan)...)
 				resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 				resp.Diagnostics.AddError(
 					"Error applying post-create DNS settings on check (rollback failed)",
 					fmt.Sprintf(
 						"Check %d was created, but applying DNS settings failed (%v) and automatic rollback delete also failed (%v). "+
-							"Partial state has been saved for check ID %d; run terraform apply to reconcile DNS settings or terraform destroy to remove it.",
-						check.Id, uerr, derr, check.Id,
+							"Partial state has been saved for check ID %d and Terraform has marked the resource tainted; running terraform apply directly will destroy and recreate it. "+
+							"To reconcile DNS settings in place without deleting check %d or losing its history, run 'terraform untaint <resource_address>' (or 'tofu untaint <resource_address>') and then 'terraform apply'. "+
+							"To remove check %d instead, run 'terraform destroy'.",
+						check.Id, uerr, derr, check.Id, check.Id, check.Id,
 					),
 				)
 				return
