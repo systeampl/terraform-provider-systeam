@@ -289,7 +289,12 @@ func TestCreatePostCreateDNSPatchFailureRollbackFailsSavesPartialState(t *testin
 		t.Fatalf("expected POST -> UPDATE -> DELETE attempt sequence, got %v", calls)
 	}
 	diagText := resp.Diagnostics.Errors()[0].Detail()
-	if !strings.Contains(diagText, "88") || !strings.Contains(diagText, "tainted") || !strings.Contains(diagText, "terraform untaint") {
-		t.Fatalf("expected diagnostic with check ID 88, taint warning, and untaint recovery command, got: %q", diagText)
+	if !strings.Contains(diagText, "88") ||
+		!strings.Contains(diagText, "tainted") ||
+		!strings.Contains(diagText, "terraform untaint <resource_address>") ||
+		!strings.Contains(diagText, "terraform destroy -target=<resource_address>") ||
+		!strings.Contains(diagText, "tofu destroy -target=<resource_address>") ||
+		strings.Contains(diagText, "'terraform destroy'") {
+		t.Fatalf("expected diagnostic with check ID 88, taint warning, untaint recovery, and target-scoped destroy commands, got: %q", diagText)
 	}
 }

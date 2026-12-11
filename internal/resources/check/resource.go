@@ -692,7 +692,7 @@ func (r *checkResource) Create(ctx context.Context, req resource.CreateRequest, 
 						"Check %d was created, but applying DNS settings failed (%v) and automatic rollback delete also failed (%v). "+
 							"Partial state has been saved for check ID %d and Terraform has marked the resource tainted; running terraform apply directly will destroy and recreate it. "+
 							"To reconcile DNS settings in place without deleting check %d or losing its history, run 'terraform untaint <resource_address>' (or 'tofu untaint <resource_address>') and then 'terraform apply'. "+
-							"To remove check %d instead, run 'terraform destroy'.",
+							"To remove only check %d instead, run 'terraform destroy -target=<resource_address>' (or 'tofu destroy -target=<resource_address>') and review the plan before confirming.",
 						check.Id, uerr, derr, check.Id, check.Id, check.Id,
 					),
 				)

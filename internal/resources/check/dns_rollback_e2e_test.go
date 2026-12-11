@@ -167,8 +167,13 @@ resource "systeam_check" "dns" {
 	if err == nil {
 		t.Fatalf("expected initial terraform apply to fail, succeeded:\n%s", applyOut)
 	}
-	if !strings.Contains(applyOut, "88") || !strings.Contains(applyOut, "terraform untaint") {
-		t.Fatalf("expected error output to mention check ID 88 and terraform untaint recovery, got:\n%s", applyOut)
+	normalizedApplyOut := strings.Join(strings.Fields(applyOut), " ")
+	if !strings.Contains(normalizedApplyOut, "88") ||
+		!strings.Contains(normalizedApplyOut, "terraform untaint <resource_address>") ||
+		!strings.Contains(normalizedApplyOut, "terraform destroy -target=<resource_address>") ||
+		!strings.Contains(normalizedApplyOut, "tofu destroy -target=<resource_address>") ||
+		strings.Contains(normalizedApplyOut, "'terraform destroy'") {
+		t.Fatalf("expected error output to mention check ID 88, terraform untaint, and target-scoped destroy commands, got:\n%s", applyOut)
 	}
 
 	// Step 2: Confirm state recorded check ID 88 as tainted (not orphaned).
