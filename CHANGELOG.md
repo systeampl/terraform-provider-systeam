@@ -4,6 +4,12 @@ All notable changes to this provider are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-11
+
+### Fixed
+- **`systeam_notification_channel` masked secret `config` handling:** The SysChecks API masks sensitive config keys (such as `webhook_url`, `url`, `api_key`, `bot_token`, `signing_secret`) as `"******"` in every response and auto-generates `signing_secret` on `webhook` channels. `Create`, `Read`, and `Update` now preserve prior non-masked config values when the API returns `"******"`, omit unmanaged server-generated masked keys from Terraform state, and retain unmanaged server-generated secrets on `PUT` updates -- fixing perpetual plan diffs and `Provider produced inconsistent result after apply` errors for Slack, Discord, Teams, webhook, and other secret-bearing channels.
+- Documented `systeam_notification_channel.config` examples (including comma-separated `email` `recipients`, `slack`, and `webhook`).
+
 ## [0.5.0] - 2026-12-11
 
 Aligned with SysChecks backend `092977b31a4501727e6a0468b49be86a3de856b4`
