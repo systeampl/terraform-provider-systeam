@@ -298,3 +298,82 @@ func TestCreatePostCreateDNSPatchFailureRollbackFailsSavesPartialState(t *testin
 		t.Fatalf("expected diagnostic with check ID 88, taint warning, untaint recovery, and target-scoped destroy commands, got: %q", diagText)
 	}
 }
+
+func TestCheckCreateSendsEscalationPolicyID(t *testing.T) {
+	ctx := context.Background()
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/checks/" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"id":99,"name":"esc-create-test","type":"uptime","project_id":93,"url":"https://example.com","is_active":true,"escalation_policy_id":1021,"created_at":"2026-12-12T00:00:00Z","updated_at":"2026-12-12T00:00:00Z","uuid":"u99"}`))
+	}))
+	defer srv.Close()
+
+	c, err := syschecks.New(srv.URL, "pat_test")
+	if err != nil {
+		t.Fatalf("syschecks.New: %v", err)
+	}
+	res := &checkResource{sdk: c}
+	var sresp resource.SchemaResponse
+	res.Schema(ctx, resource.SchemaRequest{}, &sresp)
+
+	model := CheckModel{
+		ID:                         types.Int64Unknown(),
+		Name:                       types.StringValue("esc-create-test"),
+		ProjectID:                  types.Int64Value(93),
+		Type:                       types.StringValue("uptime"),
+		URL:                        types.StringValue("https://example.com"),
+		IsActive:                   types.BoolValue(true),
+		EscalationPolicyID:         types.Int64Value(1021),
+		ExpectedStatusCodes:        types.ListNull(types.Int64Type),
+		DNSExpectedIPs:             types.ListNull(types.StringType),
+		AssignedAgentIDs:           types.ListNull(types.Int64Type),
+		GeoExcludedLocations:       types.ListNull(types.Int64Type),
+		PagespeedExcludedLocations: types.ListNull(types.Int64Type),
+		ContentIgnorePatterns:      types.ListNull(types.StringType),
+		HTTPHeaders:                jsontypes.NewNormalizedNull(),
+		HTTPFormLoginData:          jsontypes.NewNormalizedNull(),
+		APIScenarioSteps:           jsontypes.NewNormalizedNull(),
+		APIScenarioSecrets:         jsontypes.NewNormalizedNull(),
+		OIDCConfig:                 jsontypes.NewNormalizedNull(),
+		DNSRecordsConfig:           jsontypes.NewNormalizedNull(),
+		CheckSourceCritical:        jsontypes.NewNormalizedNull(),
+		ResponseAssertions:         jsontypes.NewNormalizedNull(),
+	}
+	plan := tfsdk.Plan{
+		Schema: sresp.Schema,
+		Raw:    tftypes.NewValue(sresp.Schema.Type().TerraformType(ctx), nil),
+	}
+	if diags := plan.Set(ctx, &model); diags.HasError() {
+		t.Fatalf("plan.Set: %v", diags)
+	}
+
+	resp := resource.CreateResponse{
+		State: tfsdk.State{
+			Schema: sresp.Schema,
+			Raw:    tftypes.NewValue(sresp.Schema.Type().TerraformType(ctx), nil),
+		},
+	}
+	res.Create(ctx, resource.CreateRequest{Plan: plan}, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("Create failed: %v", resp.Diagnostics)
+	}
+	if gotBody["escalation_policy_id"] != float64(1021) {
+		t.Fatalf("POST /api/checks/ escalation_policy_id = %#v, want 1021", gotBody["escalation_policy_id"])
+	}
+	var saved CheckModel
+	if diags := resp.State.Get(ctx, &saved); diags.HasError() {
+		t.Fatalf("State.Get: %v", diags)
+	}
+	if saved.EscalationPolicyID.ValueInt64() != 1021 {
+		t.Fatalf("saved EscalationPolicyID = %v, want 1021", saved.EscalationPolicyID)
+	}
+}
