@@ -4,6 +4,11 @@ All notable changes to this provider are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] - 2026-12-12
+
+### Fixed
+- **`systeam_check.escalation_policy_id` on create:** Bumped `github.com/systeampl/syschecks-go` to `v0.6.2` and wired `createReq.EscalationPolicyId` in `systeam_check` `Create` (`POST /api/checks/`). Creating a check with `escalation_policy_id` set now succeeds in a single apply without `Provider produced inconsistent result after apply`.
+
 ## [0.5.1] - 2026-12-11
 
 ### Fixed

@@ -507,9 +507,6 @@ func (r *checkResource) Create(ctx context.Context, req resource.CreateRequest, 
 		return
 	}
 
-	// NOTE: models.CheckCreate has NO escalation_policy_id field (unlike CheckUpdate /
-	// CheckResponse), so it cannot be set at create time via the SDK. It is still
-	// mapped on Update and Read.
 	createReq := models.CheckCreate{
 		Name:                         plan.Name.ValueString(),
 		Type:                         strPtr(plan.Type.ValueString()),
@@ -607,6 +604,7 @@ func (r *checkResource) Create(ctx context.Context, req resource.CreateRequest, 
 
 	createReq.AssignedAgentId = sdkutil.IntPtr(plan.AssignedAgentID)
 	createReq.OwnerUserId = sdkutil.IntPtr(plan.OwnerUserID)
+	createReq.EscalationPolicyId = sdkutil.IntPtr(plan.EscalationPolicyID)
 
 	statusCodes, d := listToInts(ctx, plan.ExpectedStatusCodes)
 	resp.Diagnostics.Append(d...)
