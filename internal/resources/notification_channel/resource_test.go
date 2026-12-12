@@ -258,6 +258,12 @@ func TestMaskedSecretConfigPreservedAcrossCRUD(t *testing.T) {
 	}
 
 	// 4. Fresh ImportState Read (null config) surfaces server keys including "******".
+	//    Then Update from that imported state omitting optional webhook_secret MUST
+	//    drop webhook_secret while still preserving server-generated signing_secret.
+	mu.Lock()
+	stored["config"].(map[string]any)["webhook_secret"] = "imported-optional-secret"
+	mu.Unlock()
+
 	impState := makeRawModel(ctx, t, res, nc.NotificationChannelModel{
 		ID:     types.Int64Value(7),
 		Config: types.MapNull(types.StringType),
@@ -271,8 +277,42 @@ func TestMaskedSecretConfigPreservedAcrossCRUD(t *testing.T) {
 	impReadResp.State.Get(ctx, &afterImp)
 	impCfg := map[string]string{}
 	afterImp.Config.ElementsAs(ctx, &impCfg, false)
-	if impCfg["url"] != "******" {
-		t.Fatalf("Import Read expected masked url, got: %#v", impCfg)
+	if impCfg["url"] != "******" || impCfg["webhook_secret"] != "******" {
+		t.Fatalf("Import Read expected masked url and webhook_secret, got: %#v", impCfg)
+	}
+
+	postImpCfg, _ := types.MapValueFrom(ctx, types.StringType, map[string]string{
+		"url": "https://hooks.example.com/events",
+	})
+	postImpPlan := makePlanModel(ctx, t, res, nc.NotificationChannelModel{
+		ID:             types.Int64Value(7),
+		Name:           types.StringValue("Ops Webhook Renamed"),
+		ChannelType:    types.StringValue("webhook"),
+		Config:         postImpCfg,
+		IsActive:       types.BoolValue(true),
+		OrganizationID: types.Int64Value(1),
+	})
+	postImpResp := resource.UpdateResponse{State: impReadResp.State}
+	res.Update(ctx, resource.UpdateRequest{Plan: postImpPlan, State: impReadResp.State}, &postImpResp)
+	if postImpResp.Diagnostics.HasError() {
+		t.Fatalf("Post-import Update diagnostics: %v", postImpResp.Diagnostics)
+	}
+
+	mu.Lock()
+	postImpPut := lastPutConfig
+	postImpStored := stored["config"].(map[string]any)
+	mu.Unlock()
+	if _, leakedOpt := postImpPut["webhook_secret"]; leakedOpt {
+		t.Fatalf("Post-import Update must NOT re-send omitted optional webhook_secret: %#v", postImpPut)
+	}
+	if postImpPut["signing_secret"] != "******" {
+		t.Fatalf("Post-import Update must preserve server-generated signing_secret: %#v", postImpPut)
+	}
+	if _, stillOpt := postImpStored["webhook_secret"]; stillOpt {
+		t.Fatalf("Omitted optional webhook_secret remained in backend after import+apply: %#v", postImpStored)
+	}
+	if postImpStored["signing_secret"] != "server-generated-secret" {
+		t.Fatalf("Server-generated signing_secret was lost after import+apply: %#v", postImpStored)
 	}
 }
 
@@ -315,12 +355,24 @@ func TestSlackAndWebhookNotificationChannelTerraformCLI(t *testing.T) {
 			"organization_id": 1,
 			"config":          map[string]any{"webhook_url": "https://hooks.slack.com/services/T/B/EXISTING"},
 		},
+		100: {
+			"id":              100,
+			"name":            "Imported Webhook",
+			"channel_type":    "webhook",
+			"is_active":       true,
+			"organization_id": 1,
+			"config": map[string]any{
+				"url":            "https://hooks.example.com/imported",
+				"webhook_secret": "old-optional-secret",
+				"signing_secret": "server-auto-signing-secret",
+			},
+		},
 	}
 
 	maskConfig := func(cfg map[string]any) map[string]any {
 		out := make(map[string]any, len(cfg))
 		for k, v := range cfg {
-			if k == "webhook_url" || k == "url" || k == "signing_secret" {
+			if k == "webhook_url" || k == "url" || k == "signing_secret" || k == "webhook_secret" {
 				out[k] = "******"
 			} else {
 				out[k] = v
@@ -445,6 +497,20 @@ resource "systeam_notification_channel" "imported_slack" {
     webhook_url = "https://hooks.slack.com/services/T/B/EXISTING"
   }
 }
+
+import {
+  to = systeam_notification_channel.imported_webhook
+  id = "100"
+}
+
+resource "systeam_notification_channel" "imported_webhook" {
+  name            = "Imported Webhook"
+  channel_type    = "webhook"
+  organization_id = 1
+  config = {
+    url = "https://hooks.example.com/imported"
+  }
+}
 `
 		}
 		tf := fmt.Sprintf(`terraform {
@@ -523,10 +589,21 @@ resource "systeam_notification_channel" "email" {
 		t.Fatalf("expected zero-diff plan after update, got %v\n%s", err, out)
 	}
 
-	// Step 4: Import existing Slack channel (id=99) via import block + apply -> zero diff after!
+	// Step 4: Import existing Slack (id=99) and webhook (id=100, omitting optional
+	// webhook_secret from HCL) via import blocks + apply -> optional webhook_secret
+	// must be removed, server signing_secret preserved, and plan converges to exit 0.
 	writeTF("Ops Slack Updated", "https://hooks.slack.com/services/T/B/TWO", true)
 	if out, err := runTF("apply", "-auto-approve", "-no-color"); err != nil {
 		t.Fatalf("import apply failed: %v\n%s", err, out)
+	}
+	mu.Lock()
+	impWhCfg := channels[100]["config"].(map[string]any)
+	mu.Unlock()
+	if _, stillHasOpt := impWhCfg["webhook_secret"]; stillHasOpt {
+		t.Fatalf("expected optional webhook_secret to be removed after import+apply, got: %#v", impWhCfg)
+	}
+	if impWhCfg["signing_secret"] != "server-auto-signing-secret" {
+		t.Fatalf("expected server signing_secret preserved after import+apply, got: %#v", impWhCfg)
 	}
 	if out, err := runTF("plan", "-detailed-exitcode", "-no-color"); err != nil {
 		t.Fatalf("expected zero-diff plan after import+apply, got %v\n%s", err, out)

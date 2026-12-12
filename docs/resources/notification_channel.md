@@ -13,6 +13,16 @@ Manages a notification channel.
 ## Example Usage
 
 ```terraform
+variable "slack_webhook_url" {
+  type      = string
+  sensitive = true
+}
+
+variable "webhook_url" {
+  type      = string
+  sensitive = true
+}
+
 resource "systeam_notification_channel" "email" {
   name            = "Ops Email"
   channel_type    = "email"
