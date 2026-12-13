@@ -435,9 +435,8 @@ func (r *checkResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 			"http_headers": schema.StringAttribute{
 				CustomType:  jsontypes.NormalizedType{},
 				Optional:    true,
-				Computed:    true,
 				Sensitive:   true, // commonly carries Authorization / API keys
-				Description: "Custom HTTP request headers as a JSON object, e.g. jsonencode({\"X-Api-Key\"=\"...\"}).",
+				Description: "Custom HTTP request headers as a JSON object, e.g. jsonencode({\"X-Api-Key\"=\"...\"}). Write-only: values are never read back (the API masks them); only a change in the set of header names is detected as drift. Removing the attribute clears all headers.",
 			},
 			"http_form_login_data": schema.StringAttribute{
 				CustomType:  jsontypes.NormalizedType{},
@@ -877,7 +876,7 @@ func (r *checkResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	}
 	setContentMatchExtract(&updateReq.ContentMatchExtract, plan.ContentMatchExtract, true)
 
-	updateReq.HttpHeaders, d = normToMap(plan.HTTPHeaders)
+	updateReq.HttpHeaders, d = secretMapUpdate(plan.HTTPHeaders, prior.HTTPHeaders)
 	resp.Diagnostics.Append(d...)
 	updateReq.HttpFormLoginData, d = normToMap(plan.HTTPFormLoginData)
 	resp.Diagnostics.Append(d...)

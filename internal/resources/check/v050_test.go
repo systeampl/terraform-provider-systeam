@@ -377,3 +377,191 @@ func TestCheckCreateSendsEscalationPolicyID(t *testing.T) {
 		t.Fatalf("saved EscalationPolicyID = %v, want 1021", saved.EscalationPolicyID)
 	}
 }
+
+func TestHTTPHeadersSchemaIsWriteOnly(t *testing.T) {
+	var sresp resource.SchemaResponse
+	NewResource().Schema(context.Background(), resource.SchemaRequest{}, &sresp)
+	attr, ok := sresp.Schema.Attributes["http_headers"].(schema.StringAttribute)
+	if !ok {
+		t.Fatalf("http_headers not a StringAttribute")
+	}
+	if !attr.Optional || attr.Computed || !attr.Sensitive {
+		t.Fatalf("http_headers must be Optional+Sensitive and not Computed, got optional=%v computed=%v sensitive=%v", attr.Optional, attr.Computed, attr.Sensitive)
+	}
+	if !strings.Contains(attr.Description, "Write-only") {
+		t.Fatalf("http_headers description must say write-only, got %q", attr.Description)
+	}
+}
+
+func headerModel(id int64, headers jsontypes.Normalized) CheckModel {
+	return CheckModel{
+		ID:                         types.Int64Value(id),
+		Name:                       types.StringValue("headers-test"),
+		ProjectID:                  types.Int64Value(93),
+		Type:                       types.StringValue("uptime"),
+		URL:                        types.StringValue("https://example.com"),
+		IsActive:                   types.BoolValue(true),
+		ExpectedStatusCodes:        types.ListNull(types.Int64Type),
+		DNSExpectedIPs:             types.ListNull(types.StringType),
+		AssignedAgentIDs:           types.ListNull(types.Int64Type),
+		GeoExcludedLocations:       types.ListNull(types.Int64Type),
+		PagespeedExcludedLocations: types.ListNull(types.Int64Type),
+		ContentIgnorePatterns:      types.ListNull(types.StringType),
+		HTTPHeaders:                headers,
+		HTTPFormLoginData:          jsontypes.NewNormalizedNull(),
+		APIScenarioSteps:           jsontypes.NewNormalizedNull(),
+		APIScenarioSecrets:         jsontypes.NewNormalizedNull(),
+		OIDCConfig:                 jsontypes.NewNormalizedNull(),
+		DNSRecordsConfig:           jsontypes.NewNormalizedNull(),
+		CheckSourceCritical:        jsontypes.NewNormalizedNull(),
+		ResponseAssertions:         jsontypes.NewNormalizedNull(),
+	}
+}
+
+func headerJSON(t *testing.T, n jsontypes.Normalized) map[string]interface{} {
+	t.Helper()
+	if n.IsNull() || n.IsUnknown() {
+		return nil
+	}
+	var m map[string]interface{}
+	if err := json.Unmarshal([]byte(n.ValueString()), &m); err != nil {
+		t.Fatalf("unmarshal %q: %v", n.ValueString(), err)
+	}
+	return m
+}
+
+func TestHTTPHeadersNotRefreshedFromAPI(t *testing.T) {
+	ctx := context.Background()
+	norm := jsontypes.NewNormalizedValue
+	masked := func(names ...string) *map[string]interface{} {
+		m := map[string]interface{}{}
+		for _, n := range names {
+			m[n] = headerValueMask
+		}
+		return &m
+	}
+	cases := []struct {
+		name  string
+		prior jsontypes.Normalized
+		api   *map[string]interface{}
+		want  map[string]interface{} // nil = null
+	}{
+		{"same names keep prior values", norm(`{"X-Api-Key":"secret","Accept":"json"}`), masked("X-Api-Key", "Accept"), map[string]interface{}{"X-Api-Key": "secret", "Accept": "json"}},
+		{"names match case-insensitively", norm(`{"x-api-key":"secret"}`), masked("X-Api-Key"), map[string]interface{}{"x-api-key": "secret"}},
+		{"undecryptable values still match by name", norm(`{"X-Api-Key":"secret"}`), &map[string]interface{}{"X-Api-Key": nil}, map[string]interface{}{"X-Api-Key": "secret"}},
+		{"header added outside terraform shows drift", norm(`{"X-Api-Key":"secret"}`), masked("X-Api-Key", "X-Extra"), map[string]interface{}{"X-Api-Key": headerValueMask, "X-Extra": headerValueMask}},
+		{"header removed outside terraform shows drift", norm(`{"X-Api-Key":"secret","Accept":"json"}`), masked("Accept"), map[string]interface{}{"Accept": headerValueMask}},
+		{"all headers removed outside terraform", norm(`{"X-Api-Key":"secret"}`), nil, nil},
+		{"import gets names with masked values", jsontypes.NewNormalizedNull(), masked("X-Api-Key"), map[string]interface{}{"X-Api-Key": headerValueMask}},
+		{"no headers stays null", jsontypes.NewNormalizedNull(), &map[string]interface{}{}, nil},
+		{"empty object kept when api has none", norm(`{}`), nil, map[string]interface{}{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			state := headerModel(5, tc.prior)
+			if d := mapCheckToState(ctx, &models.CheckResponse{Id: 5, Name: "h", HttpHeaders: tc.api}, &state); d.HasError() {
+				t.Fatalf("mapCheckToState: %v", d)
+			}
+			got := headerJSON(t, state.HTTPHeaders)
+			if tc.want == nil {
+				if !state.HTTPHeaders.IsNull() {
+					t.Fatalf("want null, got %s", state.HTTPHeaders.ValueString())
+				}
+				return
+			}
+			gb, _ := json.Marshal(got)
+			wb, _ := json.Marshal(tc.want)
+			if string(gb) != string(wb) {
+				t.Fatalf("http_headers = %s, want %s", gb, wb)
+			}
+		})
+	}
+}
+
+func runHeaderUpdate(t *testing.T, prior, planned jsontypes.Normalized, respHeaders string) (map[string]any, CheckModel) {
+	t.Helper()
+	ctx := context.Background()
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || r.URL.Path != "/api/checks/5" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":5,"name":"headers-test","type":"uptime","project_id":93,"url":"https://example.com","is_active":true,"http_headers":` + respHeaders + `,"created_at":"2026-12-14T00:00:00Z"}`))
+	}))
+	defer srv.Close()
+
+	c, err := syschecks.New(srv.URL, "pat_test")
+	if err != nil {
+		t.Fatalf("syschecks.New: %v", err)
+	}
+	res := &checkResource{sdk: c}
+	var sresp resource.SchemaResponse
+	res.Schema(ctx, resource.SchemaRequest{}, &sresp)
+	s := sresp.Schema
+	nullRaw := tftypes.NewValue(s.Type().TerraformType(ctx), nil)
+
+	plan := tfsdk.Plan{Schema: s, Raw: nullRaw}
+	priorModel := headerModel(5, prior)
+	planModel := headerModel(5, planned)
+	if d := plan.Set(ctx, &planModel); d.HasError() {
+		t.Fatalf("plan.Set: %v", d)
+	}
+	state := tfsdk.State{Schema: s, Raw: nullRaw}
+	if d := state.Set(ctx, &priorModel); d.HasError() {
+		t.Fatalf("state.Set: %v", d)
+	}
+	resp := resource.UpdateResponse{State: tfsdk.State{Schema: s, Raw: nullRaw}}
+	res.Update(ctx, resource.UpdateRequest{Plan: plan, State: state}, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("Update: %v", resp.Diagnostics)
+	}
+	var saved CheckModel
+	if d := resp.State.Get(ctx, &saved); d.HasError() {
+		t.Fatalf("State.Get: %v", d)
+	}
+	return gotBody, saved
+}
+
+func TestHTTPHeadersUpdateSendsValuesAndKeepsThemInState(t *testing.T) {
+	body, saved := runHeaderUpdate(t,
+		jsontypes.NewNormalizedValue(`{"X-Api-Key":"old"}`),
+		jsontypes.NewNormalizedValue(`{"X-Api-Key":"new"}`),
+		`{"X-Api-Key":"********"}`)
+	sent, _ := body["http_headers"].(map[string]any)
+	if sent["X-Api-Key"] != "new" {
+		t.Fatalf("PUT http_headers = %#v, want the configured value", body["http_headers"])
+	}
+	if got := headerJSON(t, saved.HTTPHeaders); got["X-Api-Key"] != "new" {
+		t.Fatalf("state http_headers = %v, want the configured value, not the mask", got)
+	}
+}
+
+func TestHTTPHeadersRemovedFromConfigClearsWithEmptyObject(t *testing.T) {
+	body, saved := runHeaderUpdate(t,
+		jsontypes.NewNormalizedValue(`{"X-Api-Key":"old"}`),
+		jsontypes.NewNormalizedNull(),
+		`{}`)
+	raw, present := body["http_headers"]
+	if !present {
+		t.Fatalf("PUT must send http_headers={} to clear, got it omitted")
+	}
+	if m, ok := raw.(map[string]any); !ok || len(m) != 0 {
+		t.Fatalf("PUT http_headers = %#v, want {}", raw)
+	}
+	if !saved.HTTPHeaders.IsNull() {
+		t.Fatalf("state http_headers = %s, want null", saved.HTTPHeaders.ValueString())
+	}
+}
+
+func TestHTTPHeadersNeverSetStaysOmitted(t *testing.T) {
+	body, _ := runHeaderUpdate(t, jsontypes.NewNormalizedNull(), jsontypes.NewNormalizedNull(), `null`)
+	if _, present := body["http_headers"]; present {
+		t.Fatalf("PUT must omit http_headers when never set, got %#v", body["http_headers"])
+	}
+}

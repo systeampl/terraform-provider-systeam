@@ -3,6 +3,7 @@ package check
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -149,7 +150,9 @@ func mapCheckToState(ctx context.Context, check *models.CheckResponse, state *Ch
 	diags.Append(d...)
 	state.PagespeedExcludedLocations = psExclList
 
-	state.HTTPHeaders = mapToNormalized(check.HttpHeaders)
+	// http_headers values are write-only: the API masks every value as "********".
+	// Keep the prior plan/state value; only the set of header names is compared.
+	state.HTTPHeaders = headersFromAPI(state.HTTPHeaders, check.HttpHeaders)
 	state.APIScenarioSteps = mapToNormalized(check.ApiScenarioSteps)
 	state.OIDCConfig = mapToNormalized(check.OidcConfig)
 	state.DNSRecordsConfig = mapToNormalized(check.DnsRecordsConfig)
@@ -267,6 +270,55 @@ func sliceToNormalized(s *[]interface{}) jsontypes.Normalized {
 		return jsontypes.NewNormalizedNull()
 	}
 	return jsontypes.NewNormalizedValue(string(b))
+}
+
+// headerValueMask is what the API returns in place of every custom header value.
+const headerValueMask = "********"
+
+// headersFromAPI reconciles http_headers after a read. The API never returns
+// header values (each one is masked), so the prior plan/state value is kept when
+// the API reports the same set of header names (compared case-insensitively, as
+// the backend matches them). When the names differ (headers added or removed
+// outside Terraform, or after import), the API names are written with masked
+// values so `plan` shows the drift and the next apply sends the configured values.
+func headersFromAPI(prior jsontypes.Normalized, api *map[string]interface{}) jsontypes.Normalized {
+	apiNames := map[string]bool{}
+	if api != nil {
+		for name := range *api {
+			apiNames[strings.ToLower(name)] = true
+		}
+	}
+	priorNames := map[string]bool{}
+	priorOK := !prior.IsUnknown()
+	if priorOK && !prior.IsNull() {
+		var m map[string]interface{}
+		if err := json.Unmarshal([]byte(prior.ValueString()), &m); err != nil {
+			priorOK = false
+		}
+		for name := range m {
+			priorNames[strings.ToLower(name)] = true
+		}
+	}
+	if priorOK && len(priorNames) == len(apiNames) {
+		same := true
+		for name := range priorNames {
+			if !apiNames[name] {
+				same = false
+				break
+			}
+		}
+		if same {
+			return prior
+		}
+	}
+	if len(apiNames) == 0 {
+		return jsontypes.NewNormalizedNull()
+	}
+	masked := make(map[string]interface{}, len(*api))
+	for name := range *api {
+		masked[name] = headerValueMask
+	}
+	return mapToNormalized(&masked)
 }
 
 // secretMapUpdate is the write-only-secret analogue for a JSON-object secret:

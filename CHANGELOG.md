@@ -4,6 +4,13 @@ All notable changes to this provider are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.3] - 2026-12-14
+
+### Changed
+- **`systeam_check.http_headers` is write-only:** The SysChecks API now masks every custom header value as `"********"` in all check responses (backend pawel-cygal/healtchecks#417). The provider no longer refreshes `http_headers` from the API: the configured values stay in state, and drift is reported only when the set of header names on the server differs from the configuration (names compared case-insensitively). Without this, every `plan` against the updated backend would show a (sensitive) diff and every `apply` would resend the headers.
+- `http_headers` is no longer `Computed`. Removing it from the configuration now clears all headers on the check (the provider sends `{}`; a JSON null would leave them unchanged). Checks whose headers were set outside Terraform while `http_headers` is not in the configuration will show a change on the first `plan`: add the headers to the configuration to keep them.
+- `terraform import` cannot recover header values: the imported state holds the header names with masked values and the first `apply` sends the values from the configuration. Documented in `docs/resources/check.md` and the README.
+
 ## [0.5.2] - 2026-12-12
 
 ### Fixed

@@ -96,6 +96,13 @@ Full per-resource documentation is in [`docs/`](docs/) and rendered on the
 cause spurious diffs. Write-only secrets (`*_password`, `auth_bearer_token`,
 `api_scenario_secrets`) are encrypted server-side and never read back into state.
 
+`http_headers` values are write-only too: the API returns every value as
+`"********"`, so the provider keeps the configured values in state and only
+reports drift when the set of header names changes. Removing `http_headers`
+from the configuration clears all headers. `terraform import` cannot recover
+header values: the imported state holds the names with masked values and the
+first `apply` sends the values from your configuration.
+
 ### Database check example
 
 ```hcl
