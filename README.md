@@ -152,6 +152,19 @@ provider_installation {
 }
 ```
 
+## Learn more
+
+[SysChecks](https://syschecks.com) is uptime monitoring, status pages and on-call in one platform.
+
+- [Infrastructure as code with SysChecks: Terraform/OpenTofu, Pulumi, Salt](https://syschecks.com/docs/iac)
+- [API reference](https://syschecks.com/docs/api)
+- [Uptime and API monitoring from 17 locations](https://syschecks.com/features/multi-location-monitoring)
+- [Status pages](https://syschecks.com/features/status-pages)
+- [On-call, escalations and incident management](https://syschecks.com/features/incident-management)
+- [SLA / SLO reporting](https://syschecks.com/docs/sla-slo)
+- [AI model deprecation and shutdown dates](https://syschecks.com/ai-model-shutdowns)
+- [Pricing](https://syschecks.com/pricing)
+
 ## License
 
 [Apache 2.0](LICENSE).
