@@ -43,3 +43,11 @@ provider "systeam" {
 
 - `api_token` (String, Sensitive) PAT token for API authentication. Can also be set via SYSTEAM_API_TOKEN environment variable.
 - `api_url` (String) Base URL of the SysTeam Healthchecks API. Can also be set via SYSTEAM_API_URL environment variable.
+
+## Learn more
+
+- [Infrastructure as code with SysChecks](https://syschecks.com/docs/iac)
+- [Uptime and API monitoring from 17 locations](https://syschecks.com/features/multi-location-monitoring)
+- [Status pages](https://syschecks.com/features/status-pages)
+- [On-call, escalations and incident management](https://syschecks.com/features/incident-management)
+- [AI model deprecation and shutdown dates](https://syschecks.com/ai-model-shutdowns)
