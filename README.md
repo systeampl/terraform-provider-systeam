@@ -53,6 +53,11 @@ of `terraform`.
 | `systeam_contact_method` | Per-user contact methods (SMS / voice / email / push) |
 | `systeam_agent_registration_token` | One-time token to enrol a private/geo agent |
 
+Run Now (running a check immediately) is not a resource: it is an imperative action, not
+declared state, so this provider has no resource or data source for it. Use the
+`syschecks checks run-now` CLI, the Go or Python SDK, the Ansible module
+`systeampl.monitoring.check_run_now` or the Salt function `systeam_monitoring.check_run_now`.
+
 ### Data sources
 
 Look up resources created outside Terraform (in the UI or by another stack) and

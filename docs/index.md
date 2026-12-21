@@ -44,6 +44,13 @@ provider "systeam" {
 - `api_token` (String, Sensitive) PAT token for API authentication. Can also be set via SYSTEAM_API_TOKEN environment variable.
 - `api_url` (String) Base URL of the SysTeam Healthchecks API. Can also be set via SYSTEAM_API_URL environment variable.
 
+## Run Now
+
+Run Now (running a check immediately) is not a resource: it is an imperative action, not
+declared state, so this provider has no resource or data source for it. Use the
+`syschecks checks run-now` CLI, the Go or Python SDK, the Ansible module
+`systeampl.monitoring.check_run_now` or the Salt function `systeam_monitoring.check_run_now`.
+
 ## Learn more
 
 - [Infrastructure as code with SysChecks](https://syschecks.com/docs/iac)
