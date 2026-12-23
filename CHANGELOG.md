@@ -4,6 +4,15 @@ All notable changes to this provider are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.5] - 2026-12-23
+
+### Added
+- The provider identifies itself to the SysChecks API: requests carry `User-Agent: terraform-provider-systeam/<version> syschecks-go/<sdk version>`.
+- `shim.NewWithUserAgent(userAgent)` lets wrappers such as the Pulumi bridge send their own product token (for example `pulumi-systeam/0.5.3`) in place of `terraform-provider-systeam/<version>`.
+
+### Fixed
+- The release binary now knows its version: `main.version` (set by GoReleaser through `-X main.version`) was never declared, so the ldflag had no effect.
+
 ## [0.5.3] - 2026-12-14
 
 ### Changed

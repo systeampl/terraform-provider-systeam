@@ -11,3 +11,9 @@ import (
 func New() provider.Provider {
 	return internal.New()
 }
+
+// NewWithUserAgent returns the provider with a caller-specific product token
+// in the User-Agent header, e.g. "pulumi-systeam/0.5.3".
+func NewWithUserAgent(userAgent string) provider.Provider {
+	return internal.NewWithUserAgent(userAgent)
+}

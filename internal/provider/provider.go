@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"net/http"
 	"os"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -36,7 +37,15 @@ import (
 
 var _ provider.Provider = &systeamProvider{}
 
-type systeamProvider struct{}
+// DefaultUserAgent is the product token sent when the provider is built
+// without an explicit one (tests, go run).
+const DefaultUserAgent = "terraform-provider-systeam/dev"
+
+type systeamProvider struct {
+	// userAgent identifies the caller to the SysChecks API, e.g.
+	// "terraform-provider-systeam/0.5.5" or "pulumi-systeam/0.5.3".
+	userAgent string
+}
 
 type systeamProviderModel struct {
 	APIURL   types.String `tfsdk:"api_url"`
@@ -44,7 +53,26 @@ type systeamProviderModel struct {
 }
 
 func New() provider.Provider {
-	return &systeamProvider{}
+	return NewWithUserAgent(DefaultUserAgent)
+}
+
+// NewWithUserAgent returns the provider with its own product token in the
+// User-Agent header, so API traffic can be attributed to Terraform or to a
+// wrapper such as the Pulumi bridge. The SDK token is appended to it.
+func NewWithUserAgent(userAgent string) provider.Provider {
+	if userAgent == "" {
+		userAgent = DefaultUserAgent
+	}
+	return &systeamProvider{userAgent: userAgent}
+}
+
+// newSDKClient builds the API client that resources and data sources share.
+func newSDKClient(apiURL, apiToken, userAgent string) (*syschecks.Client, error) {
+	ua := userAgent + " syschecks-go/" + syschecks.Version
+	return syschecks.New(apiURL, apiToken, syschecks.WithRequestEditor(func(_ context.Context, req *http.Request) error {
+		req.Header.Set("User-Agent", ua)
+		return nil
+	}))
 }
 
 func (p *systeamProvider) Metadata(_ context.Context, _ provider.MetadataRequest, resp *provider.MetadataResponse) {
@@ -102,7 +130,7 @@ func (p *systeamProvider) Configure(ctx context.Context, req provider.ConfigureR
 		return
 	}
 
-	sdk, err := syschecks.New(apiURL, apiToken)
+	sdk, err := newSDKClient(apiURL, apiToken, p.userAgent)
 	if err != nil {
 		resp.Diagnostics.AddError("Failed to build SDK client", err.Error())
 		return
